@@ -8,21 +8,21 @@ Sports Engineering 14:95-110. doi:10.1007/s12283-011-0076-1
 
 The model (their Eq. 3, building on Martin et al. 1998) balances the
 resistance forces at the contact patch of the rear wheel against the
-pedalling force, discounted by the chain efficiency η::
+pedalling force, discounted by the chain efficiency eta::
 
-    m g dh/dx                       (F_pot,  potential energy)
-  + ½ c_d ρ A v²                    (F_air,  aerodynamic drag)
-  + (β₀ + β₁ v)                     (F_bear, wheel-bearing friction)
-  + μ m g                           (F_roll, rolling resistance)
-  + (m + I_w / r_w²) dv/dt          (F_kin,  kinetic energy incl. wheels)
-  = η P_ped / v
+    m g dh/dx                     (F_pot,  potential energy)
+  + 1/2 c_d rho A v^2             (F_air,  aerodynamic drag)
+  + (beta_0 + beta_1 v)           (F_bear, wheel-bearing friction)
+  + mu m g                        (F_roll, rolling resistance)
+  + (m + I_w / r_w^2) dv/dt       (F_kin,  kinetic energy incl. wheels)
+  = eta P_ped / v
 
 The paper neglects ambient wind. Because this project is about wind, the
 aerodynamic term is generalised to use the air speed relative to the rider,
 ``v_air = v + w`` where ``w`` is the headwind component (negative for a
 tailwind)::
 
-    F_air = ½ c_d ρ A v_air |v_air|
+    F_air = 1/2 c_d rho A v_air |v_air|
 
 which reduces exactly to the paper's term for ``w = 0`` and correctly
 becomes a propulsive force when a tailwind exceeds the riding speed.
@@ -49,10 +49,10 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 GRAVITY = 9.81
-"""Gravitational acceleration g [m/s²] (Table 1)."""
+"""Gravitational acceleration g [m/s^2] (Table 1)."""
 
 AIR_DENSITY = 1.2
-"""Default air density ρ [kg/m³] (Table 1)."""
+"""Default air density rho [kg/m^3] (Table 1)."""
 
 
 @dataclass(frozen=True)
@@ -70,21 +70,21 @@ class CyclistParameters:
     drag_coefficient: float = 0.7
     """Aerodynamic drag coefficient c_d [-]."""
     frontal_area: float = 0.4
-    """Cross-sectional (frontal) area A [m²]."""
+    """Cross-sectional (frontal) area A [m^2]."""
     rolling_resistance: float = 0.004
-    """Rolling friction factor μ [-] (asphalt)."""
+    """Rolling friction factor mu [-] (asphalt)."""
     bearing_b0: float = 0.091
-    """Constant wheel-bearing friction β₀ [N]."""
+    """Constant wheel-bearing friction beta_0 [N]."""
     bearing_b1: float = 0.0087
-    """Speed-proportional wheel-bearing friction β₁ [N s/m]."""
+    """Speed-proportional wheel-bearing friction beta_1 [N s/m]."""
     wheel_inertia: float = 0.28
-    """Combined moment of inertia of the wheels I_w [kg m²]."""
+    """Combined moment of inertia of the wheels I_w [kg m^2]."""
     wheel_circumference: float = 2.105
     """Wheel circumference c_w [m]."""
     chain_efficiency: float = 0.975
-    """Drive-chain efficiency η [-]."""
+    """Drive-chain efficiency eta [-]."""
     gravity: float = GRAVITY
-    """Gravitational acceleration g [m/s²]."""
+    """Gravitational acceleration g [m/s^2]."""
 
     def __post_init__(self) -> None:
         if self.mass_cyclist <= 0 or self.mass_bicycle < 0:
@@ -101,17 +101,17 @@ class CyclistParameters:
 
     @property
     def wheel_radius(self) -> float:
-        """Wheel radius r_w = c_w / 2π [m]."""
+        """Wheel radius r_w = c_w / (2 pi) [m]."""
         return self.wheel_circumference / (2 * math.pi)
 
     @property
     def effective_mass(self) -> float:
-        """Inertial mass m + I_w / r_w² [kg] used in the kinetic term."""
+        """Inertial mass m + I_w / r_w^2 [kg] used in the kinetic term."""
         return self.mass + self.wheel_inertia / self.wheel_radius**2
 
     @property
     def drag_area(self) -> float:
-        """Drag area c_d A [m²]."""
+        """Drag area c_d A [m^2]."""
         return self.drag_coefficient * self.frontal_area
 
 
@@ -131,7 +131,7 @@ class ResistanceForces:
 
     @property
     def total(self) -> np.ndarray | float:
-        """Sum of all terms, equal to η F_ped at the wheel."""
+        """Sum of all terms, equal to eta F_ped at the wheel."""
         return self.potential + self.air + self.bearing + self.rolling + self.kinetic
 
 
@@ -158,12 +158,12 @@ def resistance_forces(
     gradient:
         Road gradient dh/dx [-] (e.g. 0.05 for a 5 % climb).
     acceleration:
-        dv/dt [m/s²].
+        dv/dt [m/s^2].
     headwind:
         Wind component opposing the direction of travel [m/s]; negative
         values are tailwinds. Zero reproduces the paper exactly.
     air_density:
-        ρ [kg/m³].
+        rho [kg/m^3].
 
     All array arguments are broadcast against each other.
     """
@@ -189,7 +189,7 @@ def pedal_power(
 ) -> np.ndarray | float:
     """Pedalling power P_ped [W] needed for the given motion (Eq. 5).
 
-    ``P_ped = f(x, v, a) · v / η``. The result is negative when the
+    ``P_ped = f(x, v, a) * v / eta``. The result is negative when the
     resistance forces sum to a net propulsion (e.g. descending), i.e. the
     rider would have to brake to hold the given speed/acceleration.
     """
@@ -230,7 +230,7 @@ def steady_state_speed(
         def residual(v: float) -> float:
             return net_force(v) * v - target
 
-    # residual(0) < 0 in both branches; the resistance grows ~v² so expand
+    # residual(0) < 0 in both branches; the resistance grows ~v^2 so expand
     # the bracket until it changes sign.
     upper = 10.0
     while residual(upper) <= 0:
@@ -279,7 +279,7 @@ def simulate(
     """Integrate the equation of motion for a prescribed pedalling power.
 
     This is the paper's second use of the model: Eq. (5) is resolved for
-    x(t) given P_ped(t), via ``m_eff dv/dt = η P_ped / v - F_res(x, v)``,
+    x(t) given P_ped(t), via ``m_eff dv/dt = eta P_ped / v - F_res(x, v)``,
     using an adaptive Runge-Kutta (RK45) solver - the same method as
     MATLAB's ``ode45`` used by the authors.
 
@@ -292,7 +292,7 @@ def simulate(
     headwind:
         Constant headwind [m/s] or a function ``headwind(t, x)``.
     air_density:
-        Constant ρ or a function ``air_density(t, x)``.
+        Constant rho or a function ``air_density(t, x)``.
     initial_speed:
         v(0) [m/s]; must be positive.
     distance_end:
@@ -300,7 +300,7 @@ def simulate(
     t_max:
         Hard limit on the integration time [s].
     min_speed:
-        The propulsive force η P / v is singular at v = 0. It is evaluated
+        The propulsive force eta P / v is singular at v = 0. It is evaluated
         with ``max(v, min_speed)``, which caps the force a rider can exert
         when nearly stationary (equivalent to a maximum pedal force).
     max_step:
