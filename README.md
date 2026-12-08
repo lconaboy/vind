@@ -7,8 +7,33 @@ vind calculates the wind speed along a cycling route. It also calculates the del
 The project has three components:
 
 1. Cycling power model (Dahmen et al., 2011). Status: complete.
-2. Roads, buildings and elevation from OpenStreetMap. Status: not started.
-3. Weather data from Open-Meteo. Status: not started.
+2. Route and elevation. Status: complete.
+3. Buildings from OpenStreetMap. Status: not started.
+4. Weather data from Open-Meteo. Status: not started.
+
+## Quick start
+
+To calculate the time to ride a route at 200 W, do these steps:
+
+1. Install the project (see [Development](#development)).
+2. Run this command:
+
+   ```bash
+   uv run vind time route.gpx --power 200 --mass 70
+   ```
+
+The output is as follows:
+
+```
+Distance:  4.60 km
+Climb:     212 m
+Descent:   12 m
+Power:     200 W
+Time:      0:18:09
+Speed:     15.2 km/h (average)
+```
+
+To write the profile (distance, position, elevation, gradient, time and speed) to a CSV file, add `-o profile.csv`. To see all the options, run `uv run vind time --help`.
 
 ## Power model
 
@@ -85,6 +110,61 @@ result.finish_time
 
 - The model uses `dh/dx` for the gradient. It does not use the sine or the cosine of the slope angle. The error is small for road gradients.
 - The term `eta P / v` has no limit when `v` is 0. Thus, `simulate` uses a minimum speed of 0.5 m/s in this term. You can change this value with the argument `min_speed`.
+
+## Route and elevation
+
+The route component calculates the time to ride a route on the roads and cycle paths of OpenStreetMap. It has these steps:
+
+1. Read the route from a GPX file (`vind.gpx`). The file can contain a track, a route or waypoints.
+2. Download the cycling network around the route from OpenStreetMap (`vind.network`).
+3. Match the route to the network (`vind.matching`).
+4. Get the elevation along the matched route (`vind.elevation`), and calculate the gradient (`vind.route`).
+5. Solve the power model along the route to get the time (`vind.route.travel_time`).
+
+```python
+from vind import CyclistParameters
+from vind.route import profile_from_gpx, travel_time
+
+profile = profile_from_gpx("route.gpx")
+result = travel_time(profile, CyclistParameters(mass_cyclist=70.0), power=200.0)
+result.time  # s
+```
+
+### Cycling network
+
+The module downloads the network from the Overpass API with osmnx. The network contains all roads and paths that a bicycle can use. It also contains footways where cycling is permitted (`bicycle=yes`, `designated` or `permissive`). osmnx does not include these footways in its own bicycle network.
+
+On one-way streets, cycling in the opposite direction is permitted only if the street has the tag `oneway:bicycle=no` or `cycleway=opposite*`. osmnx ignores these tags, so `vind.network` adds the reverse edges.
+
+The first download for an area can take some minutes, because the public Overpass server is slow. The module keeps the data in `~/.cache/vind/osmnx`. The next download for the same area is fast.
+
+### Map matching
+
+The matcher finds the path on the network that agrees best with the points of the route. It is a hidden Markov model, after Newson and Krumm (2009):
+
+- Each point has candidate positions on the nearby edges.
+- A candidate near the point has a high probability.
+- A move between two candidates has a high probability if it agrees with the movement of the points and does not make a detour.
+- The Viterbi algorithm finds the most probable sequence of candidates.
+
+The matcher accepts dense GPS tracks with noise, and sparse waypoints. For sparse waypoints, the result is the shortest path through the waypoints.
+
+On test routes of 2.5 km to 4.6 km in Bath, the error in the length of the matched route was less than 35 m. The test routes had GPS noise of 8 m.
+
+### Elevation
+
+OpenStreetMap does not contain usable elevation data. Thus, the module gets the terrain elevation from the [Open-Meteo elevation API](https://open-meteo.com/en/docs/elevation-api). The API uses the Copernicus DEM GLO-90 terrain model, which has a resolution of 90 m.
+
+On bridges and in tunnels, the road is not at the level of the terrain. On these parts of the route, the module interpolates the elevation linearly between the two ends.
+
+The module smooths the elevation with a Gaussian filter (standard deviation 50 m) before it calculates the gradient.
+
+### Limits of the travel time
+
+- The power is constant along the full route.
+- The model does not include stops, traffic or corners.
+- On descents, the speed can become high. Use `--max-speed` (or `max_speed`) to set a maximum speed. Above this speed, the cyclist brakes.
+- The model does not include wind yet.
 
 ## Development
 

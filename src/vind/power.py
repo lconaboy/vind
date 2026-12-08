@@ -272,6 +272,8 @@ def simulate(
     distance_end: float | None = None,
     t_max: float = 36_000.0,
     min_speed: float = 0.5,
+    max_speed: float | None = None,
+    braking_time: float = 1.0,
     max_step: float = np.inf,
     rtol: float = 1e-6,
     atol: float = 1e-8,
@@ -303,6 +305,13 @@ def simulate(
         The propulsive force eta P / v is singular at v = 0. It is evaluated
         with ``max(v, min_speed)``, which caps the force a rider can exert
         when nearly stationary (equivalent to a maximum pedal force).
+    max_speed:
+        If set, the rider brakes so as not to go faster than this [m/s]
+        (e.g. on descents). The paper does not model braking. Here the
+        acceleration is limited to ``(max_speed - v) / braking_time``, which
+        keeps the speed at or below ``max_speed`` and is continuous in v.
+    braking_time:
+        Time constant of the speed limit [s].
     max_step:
         Maximum solver step [s]. Set this smaller than the length scale of
         abrupt changes in power or gradient so they are not stepped over.
@@ -311,6 +320,10 @@ def simulate(
         raise ValueError("initial_speed must be positive")
     if min_speed <= 0:
         raise ValueError("min_speed must be positive")
+    if max_speed is not None and max_speed <= 0:
+        raise ValueError("max_speed must be positive")
+    if braking_time <= 0:
+        raise ValueError("braking_time must be positive")
 
     power_fn = _as_callable(power, 1)
     gradient_fn = _as_callable(gradient, 1)
@@ -324,7 +337,10 @@ def simulate(
             params, v, gradient_fn(x), 0.0, headwind_fn(t, x), density_fn(t, x)
         )
         drive = eta * power_fn(t) / max(v, min_speed)
-        return [v, (drive - forces.total) / m_eff]
+        acceleration = (drive - forces.total) / m_eff
+        if max_speed is not None:
+            acceleration = min(acceleration, (max_speed - v) / braking_time)
+        return [v, acceleration]
 
     events = []
     if distance_end is not None:

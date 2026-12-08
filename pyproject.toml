@@ -5,7 +5,19 @@ description = "Wind speed and cyclist delay along a route"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Luke Conaboy", email = "lukeconaboy.astro@gmail.com" }]
-dependencies = ["numpy>=1.26", "scipy>=1.11"]
+dependencies = [
+    "gpxpy>=1.6.2",
+    "networkx>=3.6.1",
+    "numpy>=1.26",
+    "osmnx>=2.1.2",
+    "pyproj>=3.7.2",
+    "requests>=2.34.2",
+    "scipy>=1.11",
+    "shapely>=2.2.0",
+]
+
+[project.scripts]
+vind = "vind.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
