@@ -209,6 +209,10 @@ uv run python scripts/plot_urban_wind.py --lat 55.6615555 --lon 12.6075816 -o ur
 
 The method, its assumptions and the parts that must be checked are in [doc/urban_wind.md](doc/urban_wind.md). Some parameters are estimates and the model is not validated yet. The wind below the roofs uses measured ratios from Eliasson et al. (2006) and Nakamura and Oke (1988) (see sections 13.6 and 13.10 of the doc).
 
+### Validation
+
+`scripts/validate_dmi.py` compares the model with DMI weather stations near Copenhagen. Above open terrain, the model is correct within about 5 % on average. The model is not validated in streets yet. See [doc/validation.md](doc/validation.md).
+
 ### Limits of the wind
 
 - The gusts at heights other than 10 m use the same factor as the speed. This is an approximation.

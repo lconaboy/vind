@@ -326,6 +326,20 @@ def test_building_height_rules():
     assert h[3] == bl.DEFAULT_HEIGHT and src[3] == bl.SOURCE_DEFAULT
 
 
+def test_building_height_rules_with_footprints():
+    tags = pd.DataFrame({
+        "height": ["20", None, None, None, None],
+        "building:levels": [None, None, None, None, "2"],
+    })
+    x = np.array([0.0, 10.0, 50.0, 5000.0, 9000.0])
+    area = np.array([500.0, 30.0, 500.0, 150.0, 20.0])
+    h, src = bl.building_heights(tags, x, np.zeros(5), area)
+    assert h[1] == bl.SMALL_HEIGHT and src[1] == bl.SOURCE_SMALL  # small, not neighbour median
+    assert src[2] == bl.SOURCE_NEIGHBOURS
+    assert h[3] == bl.HOUSE_HEIGHT and src[3] == bl.SOURCE_DEFAULT  # house, no neighbours
+    assert h[4] == 2 * bl.LEVEL_HEIGHT and src[4] == bl.SOURCE_LEVELS  # tags first
+
+
 def test_land_cover_z0():
     tags = pd.DataFrame({"natural": ["water", None, "wood"], "leisure": [None, "pitch", None]})
     np.testing.assert_allclose(bl.land_cover_z0(tags), [0.0002, 0.03, 1.0])

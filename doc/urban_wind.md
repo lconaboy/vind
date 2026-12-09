@@ -294,6 +294,12 @@ Rules for missing heights (proposal):
    in 200 m) that have a height.
 4. Else use a default value (for example 10 m), and write a warning.
 
+**Implemented rules** (after the validation at the DMI station
+Jægersborg, [validation.md](validation.md)): 1, 2, then footprint less
+than 60 m^2: 3 m (sheds, garages; before the neighbour rule), then 3, then
+footprint less than 300 m^2: 6 m (houses), else 10 m. The source of each
+height is kept (`height`, `levels`, `small`, `neighbours`, `default`).
+
 ### 6.2 Trees
 
 Trees give a lot of shelter. Their effect changes with the season
@@ -847,13 +853,13 @@ dense areas (`lambda_p` > 0.5).
 | 7 | Sheltered value not more than the open-terrain value | `_open_or_sheltered_wind` | **Addition.** Replaces the limit of the first version. |
 | 8 | `z0 = max(z0_buildings, z0_land)` | `SectorMorphometry.z0` | **Estimate.** Other methods add the drag of the buildings and the ground. |
 | 9 | Land-cover `z0` values, and `z0` = 0.1 m for ground with no land cover | `buildings.LAND_COVER_Z0`, `background_z0` | Typical values from memory (Wieringa, 1993). **Check against the tables.** |
-| 10 | Building heights: 3.0 m per storey, 1.5 m per roof storey, median of neighbours in 200 m, default 10 m | `buildings.py` | **Estimates.** Near the test point (Copenhagen), no OSM building had `height`, and only about 30 % had `building:levels`. Most heights come from neighbours. **The largest source of error.** Compare with DHM. |
+| 10 | Building heights: 3.0 m per storey, 1.5 m per roof storey, footprint < 60 m^2: 3 m, median of neighbours in 200 m, footprint < 300 m^2: 6 m, else 10 m | `buildings.py` | **Estimates.** The footprint rules were added because the 10 m default made a 35 m^2 shed shelter the Jægersborg station (validation.md). Near the test point (Copenhagen), no OSM building had `height`, and only about 30 % had `building:levels`. Most heights come from neighbours. **The largest source of error.** Compare with DHM. |
 | 11 | Cyclist height 1.2 m | `rider_height` | **Choice.** |
 | 12 | Reference height 80 m is above the roughness sublayer | `reference_height` | Correct if the buildings are lower than approximately 20 to 30 m. Check in areas with tall buildings. |
 | 13 | Size of the upwind wedge (half-angle 15 degrees, length 500 m) | `sector_half_angle`, `sector_length` | **Choice.** Grimmond and Oke (1999) and UMEP use similar search distances. Check the sensitivity. |
 | 14 | Canyon search: 40 m to each side, 3 positions 10 m apart | `canyon_search`, `canyon_offsets` | **Choice.** Very wide streets and squares are not canyons. |
 | 15 | Neutral stability | all profiles | **Assumption** (section 9). |
-| 16 | Results in real streets | - | **Not validated** (section 10). |
+| 16 | Results in real streets | - | **Not validated** in streets. Weather stations: see [validation.md](validation.md) (open terrain correct within about 5 %; trees missing; shelter by small buildings too strong). |
 | 17 | References | section 15 | Given from memory, except where this table says otherwise. **Check.** |
 
 ## 15. References

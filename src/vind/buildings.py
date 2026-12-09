@@ -40,7 +40,20 @@ pitched roof that blocks less wind than a full storey."""
 NEIGHBOUR_RADIUS = 200.0
 """Radius [m] in which known heights are used for a building with no height."""
 DEFAULT_HEIGHT = 10.0
-"""Height [m] of a building with no height and no neighbours with heights."""
+"""Height [m] of a large building (footprint more than
+``HOUSE_FOOTPRINT``) with no height and no neighbours with heights."""
+SMALL_FOOTPRINT = 60.0
+"""CHECK: footprint [m^2] below which a building with no height or storeys
+is a shed, garage or hut (``SMALL_HEIGHT``). Added after the validation at
+the DMI station Jægersborg (doc/validation.md): 220 of 582 buildings there
+are smaller than this, all tagged only ``building=yes``."""
+SMALL_HEIGHT = 3.0
+"""CHECK: height [m] of a small building (one storey)."""
+HOUSE_FOOTPRINT = 300.0
+"""CHECK: footprint [m^2] below which a building with no height and no
+neighbours with heights is a house (``HOUSE_HEIGHT``)."""
+HOUSE_HEIGHT = 6.0
+"""CHECK: height [m] of a house (one to two storeys)."""
 
 IGNORED_BUILDING_VALUES = {"no", "roof", "ruins", "construction", "proposed"}
 """Values of ``building=*`` that do not block the wind near the ground
@@ -49,6 +62,7 @@ IGNORED_BUILDING_VALUES = {"no", "roof", "ruins", "construction", "proposed"}
 # Height sources, kept for each building so that the quality can be checked.
 SOURCE_HEIGHT = "height"
 SOURCE_LEVELS = "levels"
+SOURCE_SMALL = "small"
 SOURCE_NEIGHBOURS = "neighbours"
 SOURCE_DEFAULT = "default"
 
@@ -96,8 +110,8 @@ class UrbanSurface:
     heights: np.ndarray
     """Building heights [m]."""
     height_source: np.ndarray
-    """Source of each height: ``height``, ``levels``, ``neighbours`` or
-    ``default``."""
+    """Source of each height: ``height``, ``levels``, ``small``,
+    ``neighbours`` or ``default``."""
     land_cover: np.ndarray
     """Land-cover polygons."""
     land_z0: np.ndarray
@@ -118,6 +132,16 @@ class UrbanSurface:
     def land_tree(self) -> shapely.STRtree:
         """Spatial index of the land-cover polygons."""
         return shapely.STRtree(self.land_cover)
+
+
+def empty_surface(crs: CRS | str) -> UrbanSurface:
+    """A surface with no buildings and no land cover (open ground with the
+    background ``z0`` of the wind model)."""
+    empty = np.array([], dtype=object)
+    return UrbanSurface(
+        crs=CRS(crs), buildings=empty, heights=np.array([]), height_source=empty,
+        land_cover=empty, land_z0=np.array([]),
+    )
 
 
 def parse_length(value: object) -> float:
@@ -148,7 +172,10 @@ def parse_levels(value: object) -> float:
 
 
 def building_heights(
-    tags: pd.DataFrame, centroids_x: np.ndarray, centroids_y: np.ndarray
+    tags: pd.DataFrame,
+    centroids_x: np.ndarray,
+    centroids_y: np.ndarray,
+    footprints: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Heights [m] of buildings from their OSM tags, and the source of each.
 
@@ -157,13 +184,19 @@ def building_heights(
     1. ``height``.
     2. ``building:levels * LEVEL_HEIGHT``, plus ``roof:levels *
        ROOF_LEVEL_HEIGHT``.
-    3. The median height of the buildings with a height from rule 1 or 2,
+    3. Footprint less than ``SMALL_FOOTPRINT``: ``SMALL_HEIGHT`` (sheds,
+       garages).
+    4. The median height of the buildings with a height from rule 1 or 2,
        in ``NEIGHBOUR_RADIUS`` of the centroid.
-    4. ``DEFAULT_HEIGHT``.
+    5. Footprint less than ``HOUSE_FOOTPRINT``: ``HOUSE_HEIGHT``; else
+       ``DEFAULT_HEIGHT``.
 
-    ``min_height`` (a building part above the ground) is not used.
+    ``footprints`` [m^2] are needed for rules 3 and 5; without them, rule 3
+    is not used and rule 5 gives ``DEFAULT_HEIGHT``. ``min_height`` (a
+    building part above the ground) is not used.
     """
     n = len(tags)
+    area = np.full(n, np.inf) if footprints is None else np.asarray(footprints, dtype=float)
 
     def column(name: str, parse) -> np.ndarray:
         if name not in tags:
@@ -183,7 +216,9 @@ def building_heights(
     source[use] = SOURCE_LEVELS
 
     known = np.isfinite(heights)
-    missing = np.flatnonzero(~known)
+    small = ~known & (area < SMALL_FOOTPRINT)
+    heights[small], source[small] = SMALL_HEIGHT, SOURCE_SMALL
+    missing = np.flatnonzero(~np.isfinite(heights))
     if known.any() and len(missing):
         tree = cKDTree(np.column_stack([centroids_x[known], centroids_y[known]]))
         known_heights = heights[known]
@@ -194,7 +229,8 @@ def building_heights(
             if idx:
                 heights[i] = float(np.median(known_heights[idx]))
                 source[i] = SOURCE_NEIGHBOURS
-    heights[~np.isfinite(heights)] = DEFAULT_HEIGHT
+    rest = ~np.isfinite(heights)
+    heights[rest] = np.where(area[rest] < HOUSE_FOOTPRINT, HOUSE_HEIGHT, DEFAULT_HEIGHT)
     return heights, source
 
 
@@ -232,11 +268,13 @@ def download_surface(polygon: BaseGeometry, retries: int = 3) -> UrbanSurface:
     use_default_cache()
     buildings = _features(polygon, {"building": True}, retries)
     land = _features(polygon, _land_cover_tags(), retries)
-    if buildings is None and land is None:
-        raise RuntimeError("no buildings and no land cover in the area")
 
-    # Project both to the same UTM zone.
-    target = ox.projection.project_gdf(buildings if buildings is not None else land).crs
+    # Project both to the same UTM zone. An area with no features (for
+    # example the open sea) gives an empty surface.
+    if buildings is None and land is None:
+        target = ox.projection.project_geometry(polygon)[1]
+    else:
+        target = ox.projection.project_gdf(buildings if buildings is not None else land).crs
     b_geoms = np.array([], dtype=object)
     heights = np.array([])
     sources = np.array([], dtype=object)
@@ -248,7 +286,9 @@ def download_surface(polygon: BaseGeometry, retries: int = 3) -> UrbanSurface:
         buildings = buildings[keep]
         b_geoms = shapely.make_valid(buildings.geometry.to_numpy())
         c = shapely.centroid(b_geoms)
-        heights, sources = building_heights(buildings, shapely.get_x(c), shapely.get_y(c))
+        heights, sources = building_heights(
+            buildings, shapely.get_x(c), shapely.get_y(c), shapely.area(b_geoms)
+        )
 
     l_geoms = np.array([], dtype=object)
     l_z0 = np.array([])
