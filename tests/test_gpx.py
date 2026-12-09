@@ -1,9 +1,12 @@
-import numpy as np
 import pytest
+import numpy as np
+from pathlib import Path
 
 from vind.gpx import read_gpx
 
 HEAD = '<?xml version="1.0"?><gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">'
+DATA_PATH = Path(__file__).parent.resolve()
+CRAWL_GPX = Path(DATA_PATH, "data", "crawl.gpx")
 
 
 def write(tmp_path, body):
@@ -44,3 +47,17 @@ def test_too_few_points(tmp_path):
     p = write(tmp_path, '<wpt lat="51.0" lon="-2.0"/>')
     with pytest.raises(ValueError, match="fewer than two"):
         read_gpx(p)
+
+
+def test_real_route():
+    print
+    r = read_gpx(CRAWL_GPX)
+    assert len(r) == 346
+
+    np.testing.assert_allclose([r.lat[0], r.lat[-1]],
+                               [55.6615555, 55.6876675],
+                               atol=1e-3)
+
+    np.testing.assert_allclose([r.lon[0], r.lon[-1]],
+                               [12.6075816, 12.5596885],
+                               atol=1e-3)
