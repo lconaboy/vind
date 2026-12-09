@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from os import PathLike
 
-import gpxpy
+import gpx
 import numpy as np
 
 
@@ -37,20 +37,19 @@ def read_gpx(path: str | PathLike[str]) -> RoutePoints:
     and segments in file order. Otherwise route points (``rtept``) are used,
     and finally waypoints (``wpt``).
     """
-    with open(path, encoding="utf-8") as f:
-        gpx = gpxpy.parse(f)
+    gpx_obj = gpx.read_gpx(path)
 
-    points = [p for t in gpx.tracks for s in t.segments for p in s.points]
+    points = [p for t in gpx_obj.trk for s in t.trkseg for p in s.trkpt]
     if not points:
-        points = [p for r in gpx.routes for p in r.points]
+        points = [p for r in gpx_obj.rte for p in r.rtept]
     if not points:
-        points = list(gpx.waypoints)
+        points = list(gpx_obj.wpt)
     if len(points) < 2:
         raise ValueError(f"{path}: GPX file has fewer than two points")
 
-    lat = np.array([p.latitude for p in points], dtype=float)
-    lon = np.array([p.longitude for p in points], dtype=float)
-    elevations = [p.elevation for p in points]
+    lat = np.array([p.lat for p in points], dtype=float)
+    lon = np.array([p.lon for p in points], dtype=float)
+    elevations = [p.ele for p in points]
     elevation = (
         np.array(elevations, dtype=float)
         if all(e is not None for e in elevations)
