@@ -201,7 +201,7 @@ The module interpolates the speed and the gusts as numbers. It interpolates the 
 
 The module `vind.urban_wind` calculates the wind at the cyclist (1.2 m above the ground) from the wind at 80 m. It includes the effects of buildings and open terrain: shelter behind buildings, channelling along streets, and the change of direction in streets. It uses the buildings and the land cover from OpenStreetMap (`vind.buildings`).
 
-For each point and each wind direction, the module calculates a speed factor `K` and a direction change `D`. Then `u_rider = K u_80m` and `theta_rider = theta_80m + D`.
+The roughness of the buildings comes from the model of Bottema (1997). For each point and each wind direction, the module calculates a speed factor `K` and a direction change `D`. Then `u_rider = K u_80m` and `theta_rider = theta_80m + D`.
 
 ```bash
 uv run python scripts/plot_urban_wind.py --lat 55.6615555 --lon 12.6075816 -o urban_wind.png

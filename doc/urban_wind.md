@@ -5,8 +5,9 @@ Status: method B is implemented (`vind.buildings`, `vind.urban_wind`,
 (phase 2) is not connected to `travel_time` yet. Section 13 describes the
 implementation and its differences from this design. The model below the
 roofs was changed after a comparison with the measurements of Eliasson et
-al. (2006) (sections 13.6, 13.9 and 13.10). **Section 14 lists all the
-parts that must be checked.**
+al. (2006) (sections 13.6, 13.9 and 13.10). The roughness of the
+buildings now uses Bottema (1997) by default (section 13.11). **Section 14
+lists all the parts that must be checked.**
 
 This note describes how to get the wind at the position of the cyclist
 from the wind of a weather model. It includes the effects of open
@@ -706,8 +707,124 @@ For `lambda_p` up to approximately 0.35, Macdonald agrees with the
 measurements. For dense areas (`lambda_p` > 0.5), Macdonald gives a `z0`
 that is 4 to 40 times too small and a `z_d` that is too large. The
 Copenhagen wedges have `lambda_p` = 0.24 to 0.41, so the effect there is
-small, but in dense old city centres it is large. Bottema (1997), used in
-the paper, agrees better; it is not implemented (section 14).
+small, but in dense old city centres it is large. Section 13.11 describes
+Bottema (1997), which is now implemented.
+
+### 13.11 Bottema (1997) roughness model
+
+**Summary of the paper.** M. Bottema (1997), "Urban roughness modelling
+in relation to pollutant dispersion", Atmospheric Environment 31:3059-3075.
+Read in full.
+
+- Section 2 reviews the logarithmic profile and gives requirements for a
+  reliable `z0` and `z_d` from measurements: measuring heights from `2h` to
+  `0.25 delta`, a boundary layer deeper than `16h`, and a fetch of
+  approximately `250h`. Few experiments satisfy them.
+- Section 3 gives an analytical model for `z0` and `z_d` of **regular
+  groups of rectangular blocks** (height `h`, width `w` across the wind,
+  length `l_x` along the wind, spacings `d_x`, `d_y`, normal or staggered
+  layout):
+  - `z_d` is the volume of the buildings **and of their recirculation
+    zones** (triangular in cross-section, total length `L_R + L_F = 4 L_g`,
+    `L_g = w / (1 + 0.5 w/h)`), divided by the ground area. An "in-plane"
+    value `z_d,pl` (only the building rows, not the streets between them)
+    is the measure of mutual sheltering.
+  - `z0 = (h - z_d,pl) exp(-kappa / sqrt(0.5 lambda_f C_dh))`, with the drag
+    coefficient of an isolated block `C_dh` from `w/h` and `l_x/h`
+    (eq. 7, about 0.7 for cubes). Only the pressure drag on the buildings
+    is included, so the model is valid for `lambda_f > 0.05`.
+  - For staggered arrays where the buildings overlap across the wind, an
+    exposure factor reduces `lambda_f` (eqs. 10, 11).
+- Section 4 compares the model with 105 wind-tunnel data points (Table
+  A1). The mean of `z0/h` agrees within 10 %; individual values within a
+  factor of 2.1 (Raupach's model: 2.6). Both models seem to overestimate
+  `z0` at high densities, but the data are uncertain.
+- Section 5: `z0/h` has a maximum near `lambda_f = 0.2` for cubes. The
+  main parameters are `lambda_f`, `l_x/h` and the layout (staggered gives
+  a larger `z0`). `w/h`, `s_x/s_y`, `C_dh` and `L_R + L_F` are less
+  important. Because `w` and `l_x` exchange when the wind turns by 90
+  degrees, `z0` depends on the wind direction for long buildings.
+- Section 6: for real towns, the model gives `z0` of approximately 1 m for
+  two-storey houses up to 3 m for six-storey city centres, which is more
+  than the roughness classifications. Irregular heights increase `z0`.
+
+**Useful model for vind:** equations (6) to (11). They need `h`, `w`,
+`l_x`, `lambda_f` and the layout, which can be found from the buildings in
+each upwind wedge.
+
+**Implementation** (`urban_wind.bottema`, `bottema_drag_coefficient`):
+
+```
+L_R + L_F  = 4 w / (1 + 0.5 w/h)                                        (8)
+z_d,pl / h = (l_x + 0.33 (L_R + L_F)) / d_x               if s_x >= L_R + L_F
+           = (l_x + 0.33 (2 - s_x / (L_R + L_F)) s_x) / d_x    else       (9)
+z_d        = z_d,pl min(1, w / d_y)
+z0         = (h - z_d,pl) exp(-kappa / sqrt(0.5 E lambda_f C_dh))      (6, 11)
+C_dh       = 1.2 max(1 - 0.15 l_x/h, 0.82) min(0.65 + 0.06 w/h, 1.0)    (7)
+```
+
+`s_x = d_x - l_x` is the clear spacing in the same lane. `E = 2 d_y / w -
+1` for staggered arrays with overlap (`d_y < w`), else 1. In the overlap
+case, both terms of eq. (10) are evaluated with the lane spacing `d_x`.
+**This reading of eq. (10) is an interpretation:** it is the one that
+reproduces the model values in Table A1.
+
+**From the OSM buildings to the model inputs** (an equivalent regular
+array for each wedge; **not from the paper**):
+
+| Input | Value |
+|---|---|
+| `h` | Mean building height in the wedge, weighted by plan area. |
+| `lambda_f` | Frontal area index of the wedge (as for Macdonald). |
+| `w` | Mean width of the buildings across the wind, weighted by plan area. |
+| `l_x` | `lambda_p h / lambda_f`, so that the array has the measured `lambda_p` (because `lambda_p = (l_x / h) lambda_f` for a regular array). |
+| `d_x`, `d_y` | From `w h / lambda_f = d_x d_y` and a ratio of 1 between the clear spacings along and across the wind. |
+| Layout | Staggered. |
+
+**Check against the paper (Table A1).** For 36 rows of Table A1 (cubes,
+blocks, screens, cylinders; normal and staggered; with and without
+overlap), the implementation reproduces the model values `z0/h(B)` of the
+paper with a median ratio of 1.00. 32 rows are within 3 %. The other four
+are 0.85 to 1.20: three rows of Visser (1987), for which Bottema changed
+the inputs for sloping roofs, and one row of Hussain (1978) with
+`lambda_p` = 0.5. 15 rows are tests (`test_bottema_reproduces_table_a1`).
+
+**Check at Göteborg (Table 2 of Eliasson et al. 2006).** The width `w` is
+not known, so 20, 40 and 80 m were tried:
+
+| Sector | `lambda_p` | `z_d`, `z0` Bottema here (`w` = 20 to 80 m) | Macdonald | Bottema (paper) | Fitted (paper) |
+|---|---|---|---|---|---|
+| 0 | 0.58 | 11.1 to 12.8, 0.53 to 0.87 | 13.8, 0.46 | 10.7, 2.1 | 7.3, 1.6 |
+| 90 | 0.72 | 12.8 to 15.8, 0.23 to 0.48 | 17.3, 0.10 | 11.4, 2.3 | 9.5, 1.8 |
+| 150 | 0.24 | 5.3 to 6.8, 0.85 to 1.29 | 6.3, 1.59 | 7.3, 1.5 | 8.7, 1.7 |
+| 180 | 0.33 | 7.2 to 8.9, 0.76 to 1.25 | 9.2, 1.27 | 8.7, 1.7 | 9.6, 1.8 |
+| 330 | 0.77 | 14.0 to 17.6, 0.20 to 0.42 | 19.0, 0.06 | 12.6, 2.5 | 15.1, 2.3 |
+
+In the dense sectors, Bottema gives a `z0` 1.2 to 7 times larger than
+Macdonald, but still 2 to 12 times smaller than the measured values. The
+`z0` of Eliasson et al. with "Bottema" is 0.11 to 0.125 `h` in all
+sectors, so they probably used other inputs (not given in their paper).
+The reason for the remaining difference is probably the one that Bottema
+gives himself: real cities have irregular heights and roofs, which
+increase `z0` above that of a regular array of equal blocks.
+
+**Effect in Copenhagen** (test point, `lambda_p` = 0.24 to 0.41; `z0` and
+`z_d` for every third sector, `K` for all sectors):
+
+| | Macdonald | Bottema, staggered | Bottema, normal |
+|---|---|---|---|
+| `z0` [m] | 0.56 to 1.56 | 0.44 to 1.13 | 0.58 to 1.19 |
+| `z_d` [m] | 3.8 to 9.5 | 3.1 to 8.0 | 3.8 to 8.8 |
+| `K` | 0.144 to 0.197 | 0.151 to 0.202 | 0.145 to 0.201 |
+
+The equivalent arrays have `w` = 36 to 74 m and `l_x` = 13 to 27 m, which
+agree with the perimeter blocks of the area. `K` changes by only 2 to 5 %,
+because it depends on `z0` and `z_d` only through ratios of logarithms
+(section 13.6). The choice of roughness method is important mainly in
+dense areas (`lambda_p` > 0.5).
+
+**Decision:** Bottema (staggered) is the default
+(`roughness_method = "bottema"`). Macdonald is still available.
 
 ## 14. Parts that need checking
 
@@ -718,8 +835,10 @@ the paper, agrees better; it is not implemented (section 14).
 | 0b | Ratios used at 1.2 m | `canyon_ratios` | Data are for `0.06 H` to `0.25 H`. No data below `0.25 H` in Eliasson et al. |
 | 0c | Direction rule: cross part x -0.2 (reflection) | `canyon_cross_direction_factor` | Qualitative agreement with Eliasson et al., Fig. 7. The value is an **estimate**. |
 | 0d | Mix of canyon and non-canyon formulas from `H/W` = 0.3 to 0.7 | `canyon_weight` | **Estimate.** |
-| 0e | Macdonald `z0` too small for dense areas (`lambda_p` > 0.5) | `macdonald` | **Found** with Table 2 of Eliasson et al. (section 13.10). Consider Bottema (1997) or a limit such as `z0 >= 0.1 H`. |
-| 1 | Macdonald (1998) equations and constants (`A` = 4.43, `beta` = 1.0, `C_D` = 1.2) | `urban_wind.macdonald` | Agree with the UMEP code. **Check against the paper.** |
+| 0e | `z0` too small for dense areas (`lambda_p` > 0.5) | `macdonald`, `bottema` | **Found** with Table 2 of Eliasson et al. (section 13.10). Bottema (the default now) is better than Macdonald, but still 2 to 12 times too small there (section 13.11). Irregular heights are not modelled. Consider a limit such as `z0 >= 0.1 H`, checked against measurements. |
+| 0f | Bottema implementation | `urban_wind.bottema` | **Checked:** reproduces the model values of Bottema (1997), Table A1 (median ratio 1.00, 32 of 36 rows within 3 %). The reading of eq. (10) for overlapping staggered arrays is an interpretation that agrees with the table. |
+| 0g | Equivalent regular array for the Bottema model: `w` = mean width across the wind, `l_x = lambda_p h / lambda_f`, clear spacing ratio 1, staggered | `sector_morphometry`, `bottema_staggered`, `bottema_spacing_ratio` | **Choices, not from the paper.** Real cities are not regular arrays. The model is for `lambda_f > 0.05`. |
+| 1 | Macdonald (1998) equations and constants (`A` = 4.43, `beta` = 1.0, `C_D` = 1.2) | `urban_wind.macdonald` | Agree with the UMEP code. **Check against the paper.** Not the default now. |
 | 2 | Canopy coefficient `a = 9.6 lambda_f` | - | **No longer used** (section 13.6). |
 | 3 | Flow regime thresholds `H/W` = 0.3 and 0.7 (Oke, 1988) | `isolated_aspect`, `skimming_aspect` | Agree with several secondary sources. They depend on the length of the buildings, and are for 2-D canyons. **Check.** |
 | 4 | Factor for the wind across the street (speed) | - | **No longer used.** The speed in the canyon does not depend on the direction (section 13.6). |
@@ -760,9 +879,11 @@ Check the details, equations and constants.
   high-density cities - air ventilation assessment (AVA) of Hong Kong.
   Building and Environment 44:1478-1488. (Velocity ratios from a secondary
   summary.)
-- W. J. Bottema (1997). Urban roughness modelling in relation to pollutant
-  dispersion. Atmospheric Environment 31:3059-3075. (Used for Table 2 of
-  Eliasson et al.; not in their reference list. Details from memory.)
+- M. Bottema (1997). Urban roughness modelling in relation to pollutant
+  dispersion. Atmospheric Environment 31(18):3059-3075.
+  doi:10.1016/S1352-2310(97)00117-9. **Read in full** (section 13.11).
+  (The first version of this note gave the author as "W. J. Bottema",
+  which was wrong.)
 - R. M. Cionco (1965). A mathematical model for air flow in a vegetative
   canopy. Journal of Applied Meteorology 4:517-522.
 - C. S. B. Grimmond, T. R. Oke (1999). Aerodynamic properties of urban

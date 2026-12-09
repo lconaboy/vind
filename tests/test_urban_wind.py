@@ -56,6 +56,71 @@ def test_macdonald_no_buildings():
     assert d == 0 and z0 == 0
 
 
+# --- Bottema (1997) ------------------------------------------------------------
+
+# Rows of Bottema (1997), Table A1: lambda_f, C_dh, w/h, l_x/h, S_xx/S_yy,
+# layout, and the model result z0/h(B) of the paper.
+BOTTEMA_TABLE_A1 = [
+    (0.11, 0.72, 1, 1, 1, "S", 0.092),     # O'Loughlin and MacDonald (1964)
+    (0.25, 0.72, 1, 1, 1, "S", 0.139),
+    (0.44, 0.72, 1, 1, 1, "S", 0.095),     # lateral overlap: eqs. (10), (11)
+    (0.70, 0.72, 1, 1, 1, "S", 0.049),
+    (0.11, 0.72, 1, 1, 1, "N", 0.053),
+    (0.44, 0.72, 1, 1, 1, "N", 0.049),
+    (0.70, 0.72, 1, 1, 1, "N", 0.026),
+    (0.119, 0.74, 1.67, 1.67, 1, "S", 0.091),  # Counihan (1971)
+    (0.25, 0.79, 2, 1, 0.5, "S", 0.123),   # Cook (1976)
+    (0.20, 0.72, 1, 1, 1, "N", 0.061),     # Hussain (1978)
+    (0.10, 0.91, 4, 1, 1, "N", 0.072),
+    (0.60, 0.79, 1, 0.5, 1, "N", 0.094),
+    (0.10, 0.70, 1, 2, 1, "N", 0.030),
+    (0.24, 0.69, 0.5, 1, 4.5, "N", 0.097),  # Visser (1987)
+    (0.035, 0.82, 3.125, 3.125, 1, "S", 0.027),  # Liedtke (1992)
+]
+
+
+@pytest.mark.parametrize("lf, cdh, w, l, ratio, layout, expected", BOTTEMA_TABLE_A1)
+def test_bottema_reproduces_table_a1(lf, cdh, w, l, ratio, layout, expected):
+    _, z0 = uw.bottema(
+        1.0, w, l, lf, staggered=layout == "S", spacing_ratio=ratio, drag_coefficient=cdh
+    )
+    # The table gives three decimals, so also allow 0.001 for rounding.
+    assert z0 == pytest.approx(expected, rel=0.03, abs=0.001)
+
+
+def test_bottema_drag_coefficient():
+    # Values of Table A1 (cubes; w/h = 4; l_x/h = 2).
+    assert uw.bottema_drag_coefficient(1, 1, 1) == pytest.approx(0.72, abs=0.005)
+    assert uw.bottema_drag_coefficient(4, 1, 1) == pytest.approx(0.91, abs=0.005)
+    assert uw.bottema_drag_coefficient(1, 2, 1) == pytest.approx(0.70, abs=0.005)
+
+
+def test_bottema_scales_with_height():
+    zd1, z01 = uw.bottema(1.0, 1.0, 1.0, 0.2)
+    zd10, z010 = uw.bottema(10.0, 10.0, 10.0, 0.2)
+    assert zd10 == pytest.approx(10 * zd1) and z010 == pytest.approx(10 * z01)
+    assert 0 < zd1 < 1
+
+
+def test_bottema_no_buildings():
+    assert uw.bottema(0.0, 10.0, 10.0, 0.2) == (0.0, 0.0)
+    assert uw.bottema(10.0, 10.0, 10.0, 0.0) == (0.0, 0.0)
+
+
+def test_roughness_method_choice():
+    s = surface(boxes=[(x, 100, x + 20, 120) for x in range(-200, 200, 40)], heights=[12.0] * 10)
+    m_b = uw.sector_morphometry(s, X0, Y0, 0.0, P)
+    m_m = uw.sector_morphometry(s, X0, Y0, 0.0, uw.UrbanWindParameters(roughness_method="macdonald"))
+    assert m_b.frontal_width > 0
+    assert m_b.streamwise_length == pytest.approx(m_b.lambda_p * m_b.height / m_b.lambda_f)
+    d_b, z0_b = uw.bottema(m_b.height, m_b.frontal_width, m_b.streamwise_length, m_b.lambda_f)
+    assert (m_b.displacement, m_b.z0_buildings) == pytest.approx((d_b, z0_b))
+    d_m, z0_m = uw.macdonald(m_m.height, m_m.lambda_p, m_m.lambda_f)
+    assert (m_m.displacement, m_m.z0_buildings) == pytest.approx((float(d_m), float(z0_m)))
+    with pytest.raises(ValueError):
+        uw.sector_morphometry(s, X0, Y0, 0.0, uw.UrbanWindParameters(roughness_method="x"))
+
+
 # --- Open terrain --------------------------------------------------------------
 
 

@@ -18,9 +18,9 @@ The steps for one point and one sector (the wind comes from ``theta``):
 1. **Roughness of the sector.** In an upwind wedge, calculate the mean
    building height ``H``, the plan area index ``lambda_p`` and the frontal
    area index ``lambda_f``. Then the displacement height ``d`` and the
-   roughness length ``z0`` with the method of Macdonald et al. (1998). The
-   land cover between the buildings gives a second ``z0``. The larger value
-   is used.
+   roughness length ``z0`` with the method of Bottema (1997) (default) or
+   Macdonald et al. (1998). The land cover between the buildings gives a
+   second ``z0``. The larger value is used.
 2. **Wind above the roofs** at ``2.2 H`` from the logarithmic profile,
    fixed to the reference wind at ``reference_height``. Eliasson et al.
    (2006) found that the logarithmic profile is correct above a street
@@ -134,6 +134,16 @@ class UrbanWindParameters:
     wind has the open-terrain value again."""
     background_z0: float = 0.1
     """CHECK: ``z0`` [m] of ground with no known land cover."""
+    roughness_method: str = "bottema"
+    """``"bottema"`` (Bottema 1997) or ``"macdonald"`` (Macdonald et al.
+    1998) for ``d`` and ``z0`` of the buildings."""
+    bottema_staggered: bool = True
+    """CHECK: the equivalent regular array of the Bottema model is staggered
+    (True) or normal (False). Real cities are neither."""
+    bottema_spacing_ratio: float = 1.0
+    """CHECK: ratio of the clear spacing along the wind to the clear spacing
+    across the wind in the equivalent array (``S_xx / S_yy`` of Bottema 1997,
+    Table A1). Bottema (1997) found that ``z0`` is not very sensitive to it."""
 
 
 @dataclass(frozen=True)
@@ -333,6 +343,88 @@ def macdonald(
     return np.where(none, 0.0, d), np.where(none, 0.0, z0)
 
 
+def bottema_drag_coefficient(width: float, length: float, height: float) -> float:
+    """Drag coefficient of an isolated block, Bottema (1997) eq. (7)::
+
+        C_dh = 1.2 max(1 - 0.15 l_x/h, 0.82) min(0.65 + 0.06 w/h, 1.0)
+    """
+    return 1.2 * max(1 - 0.15 * length / height, 0.82) * min(0.65 + 0.06 * width / height, 1.0)
+
+
+def _bottema_in_plane(length: float, dx: float, recirculation: float) -> float:
+    """In-plane displacement height / h, Bottema (1997) eq. (9)."""
+    sx = dx - length
+    if sx >= recirculation:
+        return (length + 0.33 * recirculation) / dx
+    return (length + 0.33 * (2 - sx / recirculation) * sx) / dx
+
+
+def bottema(
+    height: float,
+    width: float,
+    length: float,
+    lambda_f: float,
+    *,
+    staggered: bool = True,
+    spacing_ratio: float = 1.0,
+    drag_coefficient: float | None = None,
+) -> tuple[float, float]:
+    """Displacement height ``z_d`` and roughness length ``z0`` [m], Bottema (1997).
+
+    The model is for a regular array of blocks of height ``h``, width ``w``
+    (across the wind) and length ``l_x`` (along the wind), with frontal area
+    density ``lambda_f = w h / (d_x d_y)``. The spacings ``d_x`` and ``d_y``
+    come from ``lambda_f`` and ``spacing_ratio`` (clear spacing along the
+    wind / clear spacing across it, as ``S_xx / S_yy`` in Table A1):
+
+    - normal array: ``s_x = d_x - l_x``, ``s_y = d_y - w``;
+    - staggered array (Fig. 2b): ``s_x = 0.5 d_x - l_x``, ``s_y = 2 d_y - w``.
+
+    Equations (the numbers of Bottema 1997)::
+
+        L_R + L_F = 4 L_g,   L_g = w / (1 + 0.5 w/h)                       (8)
+        z_d,pl / h = (l_x + 0.33 (L_R + L_F)) / d_x        if s'_x >= L_R + L_F
+                   = (l_x + 0.33 (2 - s'_x/(L_R+L_F)) s'_x) / d_x   else   (9)
+        z_d = z_d,pl min(1, w / d_y)
+        z0  = (h - z_d,pl) exp(-kappa / sqrt(0.5 E lambda_f C_dh))      (6, 11)
+
+    ``s'_x = d_x - l_x`` is the clear spacing in the same lane, and ``E`` is
+    the exposure correction ``2 d_y / w - 1`` for staggered arrays with
+    lateral overlap (``d_y < w``, eqs. 10 and 11), else 1. In the overlap
+    case, both terms of eq. (10) are evaluated with the lane spacing
+    ``d_x``; this reading reproduces the model values of Table A1.
+    ``C_dh`` is eq. (7) unless it is given.
+
+    The model is valid for ``lambda_f > 0.05`` (Bottema 1997). With no
+    buildings (any input zero), ``z_d`` and ``z0`` are 0.
+    """
+    h, w, lx, lf = float(height), float(width), float(length), float(lambda_f)
+    if min(h, w, lx, lf) <= 0:
+        return 0.0, 0.0
+    cd = bottema_drag_coefficient(w, lx, h) if drag_coefficient is None else drag_coefficient
+    area = w * h / lf  # d_x d_y: ground area for each block
+    recirculation = 4 * w / (1 + 0.5 * w / h)
+    r = spacing_ratio
+    if staggered:
+        # 0.5 d_x - l_x = r (2 d_y - w)  and  d_x d_y = area
+        a, b, c = 4 * r, 2 * lx - 2 * r * w, -area
+        dy = (-b + np.sqrt(b * b - 4 * a * c)) / (2 * a)
+        dx = area / dy
+    else:
+        # (l_x + r s)(w + s) = area
+        a, b, c = r, r * w + lx, lx * w - area
+        s_y = (-b + np.sqrt(b * b - 4 * a * c)) / (2 * a)
+        dx, dy = lx + r * s_y, w + s_y
+    if dx < lx or dy <= 0:  # lambda_p > 1: no ground between the blocks
+        return h, 0.0
+    z_pl = h * _bottema_in_plane(lx, dx, recirculation)
+    exposure = 2 * dy / w - 1 if staggered and dy < w else 1.0
+    if exposure <= 0 or z_pl >= h:
+        return min(z_pl, h), 0.0
+    z0 = (h - z_pl) * float(np.exp(-KAPPA / np.sqrt(0.5 * exposure * lf * cd)))
+    return z_pl * min(1.0, w / dy), z0
+
+
 @dataclass(frozen=True)
 class SectorMorphometry:
     """Morphometric parameters of one upwind wedge."""
@@ -348,6 +440,12 @@ class SectorMorphometry:
     """Distance to the nearest building in the wedge [m] (inf: none)."""
     upwind_height: float
     """Height of that building [m]."""
+    frontal_width: float = 0.0
+    """Mean width of the buildings across the wind, weighted by plan area
+    [m]. Input ``w`` of the Bottema model."""
+    streamwise_length: float = 0.0
+    """``lambda_p H / lambda_f`` [m]: the length along the wind of the blocks
+    of the equivalent regular array. Input ``l_x`` of the Bottema model."""
 
     @property
     def z0(self) -> float:
@@ -391,15 +489,30 @@ def sector_morphometry(
         np.minimum.at(lo, which, across)
         lambda_p = float(areas.sum() / area)
         height = float(np.sum(areas * heights) / areas.sum())
-        lambda_f = float(np.sum((hi - lo) * heights) / area)
+        widths = hi - lo
+        lambda_f = float(np.sum(widths * heights) / area)
+        frontal_width = float(np.sum(areas * widths) / areas.sum())
         dist = shapely.distance(shapely.Point(x, y), clipped)
         nearest = int(np.argmin(dist))
         upwind_distance, upwind_height = float(dist[nearest]), float(heights[nearest])
     else:
-        lambda_p = height = lambda_f = 0.0
+        lambda_p = height = lambda_f = frontal_width = 0.0
         upwind_distance, upwind_height = np.inf, 0.0
 
-    d, z0_b = macdonald(height, lambda_p, lambda_f)
+    length = lambda_p * height / lambda_f if lambda_f > 0 else 0.0
+    if params.roughness_method == "bottema":
+        d, z0_b = bottema(
+            height,
+            frontal_width,
+            length,
+            lambda_f,
+            staggered=params.bottema_staggered,
+            spacing_ratio=params.bottema_spacing_ratio,
+        )
+    elif params.roughness_method == "macdonald":
+        d, z0_b = macdonald(height, lambda_p, lambda_f)
+    else:
+        raise ValueError(f"unknown roughness method {params.roughness_method!r}")
     free = area * (1 - lambda_p)
     return SectorMorphometry(
         height=height,
@@ -410,6 +523,8 @@ def sector_morphometry(
         z0_land=_land_z0(surface, w, free, params.background_z0),
         upwind_distance=upwind_distance,
         upwind_height=upwind_height,
+        frontal_width=frontal_width,
+        streamwise_length=length,
     )
 
 
