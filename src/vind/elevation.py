@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import requests
@@ -56,6 +57,20 @@ def open_meteo_elevation(
 def _get(
     http: requests.Session, url: str, params: dict, timeout: float, retries: int
 ) -> list[float]:
+    values = get_json(http, url, params, timeout, retries)["elevation"]
+    if len(values) != len(params["latitude"].split(",")):
+        raise RuntimeError("Open-Meteo returned the wrong number of elevations")
+    return values
+
+
+def get_json(
+    http: requests.Session, url: str, params: dict, timeout: float, retries: int
+) -> Any:
+    """GET an Open-Meteo endpoint and return the decoded JSON.
+
+    Rate limits (HTTP 429) and server errors are retried with exponential
+    backoff. Other errors raise at once.
+    """
     for attempt in range(retries + 1):
         response = http.get(url, params=params, timeout=timeout)
         if response.status_code == 429 or response.status_code >= 500:
@@ -63,8 +78,5 @@ def _get(
                 time.sleep(2**attempt)
                 continue
         response.raise_for_status()
-        values = response.json()["elevation"]
-        if len(values) != len(params["latitude"].split(",")):
-            raise RuntimeError("Open-Meteo returned the wrong number of elevations")
-        return values
+        return response.json()
     raise AssertionError("unreachable")

@@ -9,7 +9,7 @@ The project has three components:
 1. Cycling power model (Dahmen et al., 2011). Status: complete.
 2. Route and elevation. Status: complete.
 3. Buildings from OpenStreetMap. Status: not started.
-4. Weather data from Open-Meteo. Status: not started.
+4. Weather data from Open-Meteo. Status: wind at a point is complete. Wind along a route is not started.
 
 ## Quick start
 
@@ -165,6 +165,42 @@ The module smooths the elevation with a Gaussian filter (standard deviation 50 m
 - The model does not include stops, traffic or corners.
 - On descents, the speed can become high. Use `--max-speed` (or `max_speed`) to set a maximum speed. Above this speed, the cyclist brakes.
 - The model does not include wind yet.
+
+## Wind
+
+The module `vind.wind` gets the wind from the [Open-Meteo forecast API](https://open-meteo.com/en/docs). The data has 15-minute steps (`minutely_15`). It contains the wind speed and the wind direction at 10 m and 80 m above the ground, and the wind gusts at 10 m. The data can start some days in the past and continue some days into the future.
+
+In Central Europe and North America, some weather models give data every 15 minutes. In other regions, Open-Meteo interpolates hourly data.
+
+```python
+from vind.elevation import open_meteo_elevation
+from vind.wind import open_meteo_wind
+
+lat, lon = 55.6615555, 12.6075816
+elevation = open_meteo_elevation([lat], [lon])[0]
+wind = open_meteo_wind(lat, lon, elevation, past_minutely_15=96, forecast_minutely_15=192)
+wind.time, wind.speed, wind.direction, wind.gusts  # UTC, m/s, degrees (from), m/s
+```
+
+To plot the wind at a point, run this command:
+
+```bash
+uv run python scripts/plot_wind.py --lat 55.6615555 --lon 12.6075816 -o wind.png
+```
+
+### Interpolation
+
+Open-Meteo does not interpolate in space. It gives the values of one grid cell of the weather model. The centre of the cell can be some kilometres from the point. The `elevation` parameter of Open-Meteo changes the temperature, but it does not change the wind. Thus, `vind.wind` does these steps:
+
+1. **Latitude and longitude.** The module requests 25 points: the target, and rings at 1 km, 3 km and 9 km around it. Each point gives the nearest grid cell (`cell_selection=nearest`). The module interpolates linearly in the triangle of cells that contains the target. If no triangle contains the target, the module uses the nearest cell.
+2. **Elevation.** Each grid cell has a ground height (the mean height of the terrain in the cell). For each cell, the module calculates the wind at the altitude of the target (terrain elevation plus height above the ground). Thus, on a hill above the mean terrain of the cell, the wind comes from higher in the wind profile. The wind profile is a power law, `u(h) = u_10 (h / 10 m)^alpha`. The exponent `alpha` comes from the speeds at 10 m and 80 m. The limits of `alpha` are 0 and 0.6. The limits of the height are 1 m and 200 m.
+
+The module interpolates the speed and the gusts as numbers. It interpolates the direction as a vector, weighted by the speed. Thus, 350 degrees and 10 degrees give 0 degrees.
+
+### Limits of the wind
+
+- The gusts at heights other than 10 m use the same factor as the speed. This is an approximation.
+- The free Open-Meteo API counts each point as one request. Each call to `open_meteo_wind` uses 25 points. The free API permits 10,000 requests each day.
 
 ## Development
 
