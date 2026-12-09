@@ -21,18 +21,22 @@ The steps for one point and one sector (the wind comes from ``theta``):
    roughness length ``z0`` with the method of Macdonald et al. (1998). The
    land cover between the buildings gives a second ``z0``. The larger value
    is used.
-2. **Wind at roof level** from the logarithmic profile, fixed to the
-   reference wind at ``reference_height``.
+2. **Wind above the roofs** at ``2.2 H`` from the logarithmic profile,
+   fixed to the reference wind at ``reference_height``. Eliasson et al.
+   (2006) found that the logarithmic profile is correct above a street
+   canyon.
 3. **Wind at the cyclist.**
 
-   - In a street canyon (buildings on the two sides, ``H/W >= 0.3``):
-     exponential profile below roof level (Cionco, 1965; Macdonald, 2000).
-     Then the part of the wind across the street is reduced, and the part
-     along the street is kept (channelling). This changes the direction.
-   - Elsewhere: a mix of the exponential profile (behind buildings) and a
-     logarithmic profile with the land-cover ``z0`` (open terrain). The mix
-     depends on the distance to the nearest upwind building, in building
-     heights.
+   - In a street canyon (buildings on the two sides): a ratio of the wind
+     above the roofs that depends on ``H/W``, from the measurements of
+     Eliasson et al. (2006) and Nakamura and Oke (1988). Below the roofs
+     the direction turns to the axis of the street (channelling). Between
+     ``H/W = 0.3`` and ``0.7`` the result is mixed with the formula for
+     points that are not in a canyon.
+   - Elsewhere: a mix of a sheltered value (a ratio of the wind above the
+     roofs) and a logarithmic profile with the land-cover ``z0`` (open
+     terrain). The mix depends on the distance to the nearest upwind
+     building, in building heights.
 
 Values marked ``CHECK`` in this module are first estimates or come from
 secondary sources. See ``doc/urban_wind.md``, section 14.
@@ -59,10 +63,6 @@ MACDONALD_BETA = 1.0
 """Macdonald et al. (1998) drag correction, staggered arrays (UMEP)."""
 DRAG_COEFFICIENT = 1.2
 """Drag coefficient of a building, Macdonald et al. (1998) (UMEP)."""
-CANOPY_A_PER_LAMBDA_F = 9.6
-"""CHECK: canopy attenuation ``a = 9.6 lambda_f`` (Macdonald, 2000). Found
-only in a secondary source, which gives it for cube arrays with
-``lambda_f`` < approximately 0.3."""
 
 
 @dataclass(frozen=True)
@@ -89,18 +89,49 @@ class UrbanWindParameters:
     """``H/W`` below which a street is not a canyon (isolated roughness
     flow, Oke 1988)."""
     skimming_aspect: float = 0.7
-    """``H/W`` above which the flow skims over the street (Oke 1988)."""
-    skimming_cross_factor: float = 0.2
-    """CHECK: factor for the wind across the street in skimming flow."""
+    """``H/W`` above which the flow skims over the street (Oke 1988). From
+    ``isolated_aspect`` to this value, the canyon formula is mixed with the
+    formula for points that are not in a canyon."""
+    above_roof_height: float = 2.2
+    """Height of the wind above the roofs [building heights] to which the
+    canyon ratios refer. The reference sonic (R4) of Eliasson et al. (2006)
+    was at approximately ``2.2 H``."""
+    canyon_ratio_aspects: tuple[float, ...] = (1.0, 2.1)
+    """``H/W`` values of :attr:`canyon_ratios`."""
+    canyon_ratios: tuple[float, ...] = (0.5, 0.25)
+    """CHECK: wind speed near the street / wind at ``above_roof_height``.
+
+    - ``H/W = 2.1``: 0.25. Eliasson et al. (2006), Fig. 8b: mean of the
+      seven wind sectors at the lowest sonic (``0.25 H``). The range is 0.15
+      to 0.42. Read from the figure.
+    - ``H/W = 1``: 0.5. Nakamura and Oke (1988): near the floor, 2/3 of the
+      wind above the roof (from secondary sources). Multiplied by 0.75, the
+      ratio of the wind at ``1.4 H`` to the wind at ``2.2 H`` in Eliasson et
+      al. (2006), because the height of the roof anemometer of Nakamura and
+      Oke is not known here. Weak.
+
+    The value is interpolated linearly in ``H/W`` and is constant outside
+    these points. The data are for heights of 0.06 to 0.25 H; the value is
+    used at the cyclist height with no change."""
+    sheltered_ratio: float = 0.2
+    """CHECK: wind speed behind buildings (not in a canyon) / wind at
+    ``above_roof_height``. The value for a wind across the canyon in
+    Eliasson et al. (2006), which is almost constant with height. Used
+    outside canyons as an extrapolation."""
+    canyon_cross_direction_factor: float = -0.2
+    """CHECK: factor for the part of the wind across the street, used only
+    for the direction in a canyon. Negative: the wind near the street floor
+    is reflected (Nakamura and Oke 1988; Eliasson et al. 2006, Fig. 7), so a
+    north-west wind above a north-south street becomes a north-east wind
+    below. Small: the direction is near the axis of the street except within
+    approximately 10 degrees of a wind across the street. The headwind of a
+    cyclist who rides along the street does not depend on the sign."""
     wake_start: float = 2.0
     """CHECK: distance downwind of a building [building heights] where the
     wind starts to recover from the shelter."""
     wake_end: float = 15.0
     """CHECK: distance downwind of a building [building heights] where the
     wind has the open-terrain value again."""
-    max_lambda_f_canopy: float = 0.3
-    """Largest ``lambda_f`` used in ``a = 9.6 lambda_f`` (the range of the
-    data)."""
     background_z0: float = 0.1
     """CHECK: ``z0`` [m] of ground with no known land cover."""
 
@@ -240,10 +271,15 @@ def transfer_function(
         for j, theta_true in enumerate(sectors):
             theta = theta_true + convergence[i]
             m = sector_morphometry(surface, x[i], y[i], theta, params)
+            k, dd = _open_or_sheltered_wind(m, params), 0.0
             if in_canyon[i]:
-                k, dd = _canyon_wind(m, h_c, width, theta, phi, params)
-            else:
-                k, dd = _open_or_sheltered_wind(m, params), 0.0
+                k_c, d_c = _canyon_wind(m, h_c, width, theta, phi, params)
+                t = canyon_weight(h_c / width, params)
+                k = (1 - t) * k + t * k_c
+                # Mix the directions as unit vectors.
+                dd = float(np.degrees(np.arctan2(
+                    t * np.sin(np.radians(d_c)), (1 - t) + t * np.cos(np.radians(d_c))
+                )))
             out["K"][i, j] = k
             out["D"][i, j] = dd
             out["H"][i, j] = m.height
@@ -406,29 +442,17 @@ def _log_profile(z: float, d: float, z0: float) -> float:
     return float(np.log((z - d) / z0))
 
 
-def _canopy_factor(m: SectorMorphometry, roof: float, params: UrbanWindParameters) -> float:
-    """Wind at the cyclist / reference wind, below a roof level ``roof``.
+def above_roof_factor(m: SectorMorphometry, z: float, params: UrbanWindParameters) -> float:
+    """Wind at height ``z`` / reference wind, from the logarithmic profile.
 
-    Logarithmic profile from the reference height down to the roof, then the
-    exponential canopy profile down to the cyclist.
-
-    For sparse buildings, ``a`` is small and the exponential profile hardly
-    decreases, so it gives almost the roof-level wind at the ground. Thus,
-    where the logarithmic profile is defined at the cyclist height
-    (``z_r - d > z0``), the result is not more than the logarithmic profile.
-    CHECK: this limit is an addition to the published profiles.
+    Eliasson et al. (2006) found that the logarithmic profile (with ``d``
+    and ``z0`` fitted for each sector) is correct above the canyon. With
+    their fitted values, ``u(1.4 H) / u(2.2 H)`` = 0.72 to 0.77; they
+    measured 0.56 to 0.81 (Fig. 8b).
     """
+    z = min(z, params.reference_height)
     ref = _log_profile(params.reference_height, m.displacement, m.z0)
-    if ref <= 0:
-        return 0.0
-    z_r = params.rider_height
-    surface_layer = _log_profile(z_r, m.displacement, m.z0) / ref
-    if z_r >= roof:  # the cyclist is above the buildings
-        return surface_layer
-    u_roof = _log_profile(roof, m.displacement, m.z0) / ref
-    a = CANOPY_A_PER_LAMBDA_F * min(m.lambda_f, params.max_lambda_f_canopy)
-    canopy = u_roof * float(np.exp(a * (z_r / roof - 1)))
-    return min(canopy, surface_layer) if surface_layer > 0 else canopy
+    return _log_profile(z, m.displacement, m.z0) / ref if ref > 0 else 0.0
 
 
 def _open_factor(z0: float, params: UrbanWindParameters) -> float:
@@ -440,10 +464,13 @@ def _open_factor(z0: float, params: UrbanWindParameters) -> float:
 def _open_or_sheltered_wind(m: SectorMorphometry, params: UrbanWindParameters) -> float:
     """``K`` at a point that is not in a street canyon.
 
-    CHECK: a linear mix of the sheltered (canopy) value and the open-terrain
-    value. The weight of the open value increases from 0 at ``wake_start``
-    to 1 at ``wake_end`` building heights downwind of the nearest upwind
-    building. This is not part of the published method B.
+    CHECK: a linear mix of the sheltered value and the open-terrain value.
+    The sheltered value is ``sheltered_ratio`` times the wind at
+    ``above_roof_height`` times the mean building height of the wedge, but
+    not more than the open-terrain value. The weight of the open value
+    increases from 0 at ``wake_start`` to 1 at ``wake_end`` building heights
+    downwind of the nearest upwind building. This is not part of the
+    published method B.
 
     Limit: the sheltered value comes from the mean of the buildings in the
     wedge. One building alone in the wedge hardly changes this mean, so the
@@ -452,22 +479,26 @@ def _open_or_sheltered_wind(m: SectorMorphometry, params: UrbanWindParameters) -
     open_k = _open_factor(m.z0_land, params)
     if m.height <= 0 or not np.isfinite(m.upwind_distance):
         return open_k
-    sheltered = _canopy_factor(m, m.height, params)
+    above = above_roof_factor(m, params.above_roof_height * m.height, params)
+    sheltered = min(params.sheltered_ratio * above, open_k)
     x = m.upwind_distance / max(m.upwind_height, 1e-6)
     w = float(np.clip((x - params.wake_start) / (params.wake_end - params.wake_start), 0, 1))
     return w * open_k + (1 - w) * sheltered
 
 
-def cross_factor(aspect: float, params: UrbanWindParameters) -> float:
-    """Factor for the wind across a street, from its aspect ratio ``H/W``.
+def canyon_ratio(aspect: float, params: UrbanWindParameters) -> float:
+    """Wind near the street floor / wind at ``above_roof_height``, for ``H/W``.
 
-    CHECK: 1 for isolated roughness flow, ``skimming_cross_factor`` for
-    skimming flow, linear between. The thresholds are from Oke (1988), but
-    the factor values and the linear change are estimates.
+    See :attr:`UrbanWindParameters.canyon_ratios`.
     """
+    return float(np.interp(aspect, params.canyon_ratio_aspects, params.canyon_ratios))
+
+
+def canyon_weight(aspect: float, params: UrbanWindParameters) -> float:
+    """Weight of the canyon formula: 0 at ``isolated_aspect``, 1 at
+    ``skimming_aspect``, linear between. CHECK: the linear change."""
     lo, hi = params.isolated_aspect, params.skimming_aspect
-    t = float(np.clip((aspect - lo) / (hi - lo), 0, 1))
-    return 1.0 + t * (params.skimming_cross_factor - 1.0)
+    return float(np.clip((aspect - lo) / (hi - lo), 0, 1))
 
 
 def _canyon_wind(
@@ -480,25 +511,30 @@ def _canyon_wind(
 ) -> tuple[float, float]:
     """``K`` and ``D`` in a street canyon.
 
-    The wind at the cyclist from the canopy profile (roof level = height of
-    the canyon) is divided into a part along the street and a part across
-    it. The part across is multiplied by :func:`cross_factor`. CHECK: this is
-    a simplification of the street canyon model of Soulhac et al. (2008),
-    which was not implemented.
+    Speed: :func:`canyon_ratio` times the wind at ``above_roof_height *
+    h_c``. Eliasson et al. (2006, Fig. 8b) found that near the street floor
+    the speed depends only a little on the wind direction, so the ratio is
+    the same for all directions.
+
+    Direction: the part along the street is kept, and the part across the
+    street is multiplied by ``canyon_cross_direction_factor``. Thus the wind
+    blows along the street (Eliasson et al. 2006, Fig. 7). CHECK: Soulhac et
+    al. (2008) was not implemented.
     """
-    u = _canopy_factor(m, h_c, params)
+    u = canyon_ratio(h_c / width, params) * above_roof_factor(
+        m, params.above_roof_height * h_c, params
+    )
     t, p = np.radians(theta), np.radians(phi)
     # Velocity vector (the direction the air moves to), east and north.
-    v = -u * np.array([np.sin(t), np.cos(t)])
+    v = -np.array([np.sin(t), np.cos(t)])
     along = np.array([np.sin(p), np.cos(p)])
     across = np.array([np.cos(p), -np.sin(p)])
-    v_new = (v @ along) * along + cross_factor(h_c / width, params) * (v @ across) * across
-    k = float(np.hypot(*v_new))
-    if k == 0:
+    v_new = (v @ along) * along + params.canyon_cross_direction_factor * (v @ across) * across
+    if u == 0 or np.hypot(*v_new) == 0:
         return 0.0, 0.0
     theta_new = np.degrees(np.arctan2(-v_new[0], -v_new[1]))
     d = (theta_new - theta + 180.0) % 360.0 - 180.0
-    return k, float(d)
+    return float(u), float(d)
 
 
 # --- Street canyon geometry ---------------------------------------------------

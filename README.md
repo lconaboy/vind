@@ -207,7 +207,7 @@ For each point and each wind direction, the module calculates a speed factor `K`
 uv run python scripts/plot_urban_wind.py --lat 55.6615555 --lon 12.6075816 -o urban_wind.png
 ```
 
-The method, its assumptions and the parts that must be checked are in [doc/urban_wind.md](doc/urban_wind.md). Some parameters are estimates and the model is not validated yet. The first results are probably too low in streets (see section 13.8 of the doc).
+The method, its assumptions and the parts that must be checked are in [doc/urban_wind.md](doc/urban_wind.md). Some parameters are estimates and the model is not validated yet. The wind below the roofs uses measured ratios from Eliasson et al. (2006) and Nakamura and Oke (1988) (see sections 13.6 and 13.10 of the doc).
 
 ### Limits of the wind
 

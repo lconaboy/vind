@@ -3,8 +3,10 @@
 Status: method B is implemented (`vind.buildings`, `vind.urban_wind`,
 `vind.wind.open_meteo_reference_wind`). The headwind along a route
 (phase 2) is not connected to `travel_time` yet. Section 13 describes the
-implementation and its differences from this design. **Section 14 lists
-all the parts that must be checked.**
+implementation and its differences from this design. The model below the
+roofs was changed after a comparison with the measurements of Eliasson et
+al. (2006) (sections 13.6, 13.9 and 13.10). **Section 14 lists all the
+parts that must be checked.**
 
 This note describes how to get the wind at the position of the cyclist
 from the wind of a weather model. It includes the effects of open
@@ -206,6 +208,9 @@ module uses an exponential profile (Cionco, 1965; Macdonald, 2000):
 ```
 u(z) = u_H exp( a (z / H - 1) )
 ```
+
+**Replaced in the implementation** (section 13.6): the measurements of
+Eliasson et al. (2006) do not show an exponential decrease below the roofs.
 
 The attenuation coefficient `a` increases with the density of the
 buildings. Macdonald (2000) gives `a` as a function of `lambda_f`
@@ -472,26 +477,32 @@ height. If there are buildings on the two sides at two or more positions,
 `W` is the median of the total distance and `H` the median of the mean
 height.
 
-In a canyon:
+In a canyon (section 13.6 gives the reasons):
 
 ```
-u_c   = canopy profile at z_r, with roof level H (section 13.6)
-along = u_c cos(theta - phi)                 (kept)
-cross = u_c sin(theta - phi) * f(H/W)        (reduced)
-K     = sqrt(along^2 + cross^2)
-D     = direction of (along, cross) - theta
+u_top = wind at 2.2 H from the logarithmic profile (section 13.6)
+K_c   = r(H/W) u_top / u_ref
+D_c   = direction of (along part, -0.2 x cross part) - theta
+t     = clip((H/W - 0.3) / (0.7 - 0.3), 0, 1)
+K     = (1 - t) K_nc + t K_c       (K_nc from section 13.5)
+D     = mean of 0 and D_c as unit vectors, weights (1 - t) and t
 ```
 
-`f(H/W)` is 1 for `H/W <= 0.3`, 0.2 for `H/W >= 0.7`, and linear between.
-The direction dependence of the canyon also comes from `lambda_f(theta)`:
-for a wind along the street, the wedge contains fewer building faces
-perpendicular to the wind, so `a` is smaller.
+`r(H/W)` is 0.5 for `H/W <= 1`, 0.25 for `H/W >= 2.1`, and linear between.
+The speed in the canyon is the same for all wind directions. The
+direction turns to the axis of the street. The small negative factor for
+the cross part gives the reflection that Eliasson et al. (2006) observed
+(a north-west wind above a north-south street becomes a north-east wind
+in the street). For a wind exactly across the street, `D_c` = 180 degrees
+(the lower part of the vortex). A cyclist who rides along the street
+feels only the part along the street, so the sign of the factor does not
+change the headwind.
 
 ### 13.5 Points that are not in a canyon
 
 ```
 K_open      = ln(z_r / z0_land) / ln(z_ref / z0_land)
-K_sheltered = canopy profile at z_r, with roof level H of the wedge
+K_sheltered = min(0.2 u(2.2 H) / u_ref, K_open)     (H of the wedge)
 w           = clip((x/h - 2) / (15 - 2), 0, 1)
 K           = w K_open + (1 - w) K_sheltered,   D = 0
 ```
@@ -503,39 +514,57 @@ This mix is **not part of the published method B**. It was added so that a
 point in a large square or park gets the open-terrain value away from the
 buildings.
 
-### 13.6 Canopy profile
+### 13.6 Wind below the roofs
+
+**First version (replaced).** Logarithmic profile to roof level, then the
+exponential profile `u_H exp(a (z_r / H - 1))` with `a = 9.6 lambda_f`,
+limited by the logarithmic profile at `z_r`. Section 13.8 shows that this
+gave values that are probably 3 to 5 times too low.
+
+**Present version.** The wind below the roofs is a ratio of the wind
+above the roofs at `2.2 H`:
 
 ```
-ref     = ln((z_ref - d) / z0)
-u_H     = ln((H - d) / z0) / ref
-canopy  = u_H exp(a (z_r / H - 1)),   a = 9.6 min(lambda_f, 0.3)
-surface = ln((z_r - d) / z0) / ref    (if z_r - d > z0)
-K       = min(canopy, surface)
+u_top = ln((2.2 H - d) / z0) / ln((z_ref - d) / z0)     (logarithmic profile)
+canyon:     K = r(H/W) u_top          r = 0.5 (H/W <= 1) ... 0.25 (H/W >= 2.1)
+sheltered:  K = 0.2 u_top             (not in a canyon, behind buildings)
 ```
 
-The limit `min(canopy, surface)` was added during the tests. Without it, a
-wedge with few buildings has a small `lambda_f`, so `a` is near 0 and the
-exponential profile gives almost the roof-level wind at the cyclist
-height. In a test with one building 30 m upwind, this gave `K` = 0.73,
-which is two times the open-terrain value (0.37). With the limit, the
-wind below the roofs is never more than the logarithmic profile.
+The reasons (section 13.10 gives the data):
+
+1. Eliasson et al. (2006) found that the logarithmic profile is correct
+   above the canyon. Their reference wind was at approximately `2.2 H`.
+2. In their canyon (`H/W` = 2.1), the wind at `0.25 H` was 0.15 to 0.42
+   times the wind at `2.2 H` (mean 0.25) for all wind directions. For a
+   wind across the street, the speed was almost constant with height from
+   `0.25 H` to roof level. There was no exponential decrease.
+3. Nakamura and Oke (1988) found approximately 2/3 of the roof wind near
+   the floor of a canyon with `H/W` = 1. This gives `r` = 0.5 (2/3 x 0.75;
+   0.75 is the ratio of the wind at `1.4 H` to the wind at `2.2 H` in
+   Eliasson et al.).
+4. The sheltered value (0.2) is the value for a wind across the canyon in
+   Eliasson et al. This is the most sheltered case that they measured. Its
+   use outside canyons is an **extrapolation**.
+
+The values are used at the cyclist height (1.2 m, approximately `0.1 H`).
+There are no data in Eliasson et al. below `0.25 H`.
 
 ### 13.7 Known limits of the implementation
 
 - **The wake of a single building is not modelled.** The sheltered value
   comes from the mean of all the buildings in the wedge. One building
   alone in a 500 m wedge hardly changes the mean.
-- **No speed-up.** `K` in a canyon is never more than the canopy value.
-  Channelling only keeps the part of the wind along the street; it does
-  not increase it. Corner and gap effects are not included.
-- **No reversed flow.** In skimming flow the wind near the ground can blow
-  in the opposite direction (vortex). The model only reduces the part of
-  the wind across the street.
+- **No speed-up.** Channelling changes the direction, not the speed.
+  Corner and gap effects are not included.
+- **Simple vortex.** The reflection of the wind near the floor is only a
+  change of direction (section 13.4). The speed of the vortex is not
+  modelled separately.
 - **Discontinuities.** At `H/W = 0.3`, and where buildings start or stop
   on one side of the street, the model changes from the canyon formula
   to the formula of section 13.5. `K` can change suddenly at these points.
 - **Gusts** are not modelled (section 7).
-- **The first result is probably too low** (section 13.8).
+- **The canyon ratios come from two canyons** (`H/W` = 1 and 2.1). The
+  value for `H/W` = 1 is weak (section 13.6).
 
 ### 13.8 First result with real data
 
@@ -566,8 +595,10 @@ approximately 0.15 to 0.35 times the wind at 80 m. The cause is step 3:
 The exponential profile is a mean over all the air between the
 buildings, which includes the calm air in the wake of each building. A
 cyclist in a street, with the street open upwind, is not in this mean.
-Possible corrections (not done, because there are no measurements to
-calibrate them):
+**Update:** two published references support this conclusion (section
+13.9), and correction 1 below was made with the measurements of Eliasson
+et al. (2006) (sections 13.6 and 13.10). Possible corrections, as written
+before:
 
 1. In a canyon, calculate `a` from the local canyon (`H/W`), not from the
    500 m wedge.
@@ -582,18 +613,119 @@ direction comes mainly from the buildings in the upwind wedges (for
 example, the largest `K` is for winds from 100 to 120 degrees, where the
 buildings are lower), not from the direction of the street.
 
+### 13.9 Second result with real data
+
+The same run as section 13.8, with the present version of section 13.6
+(2026-12-09):
+
+![Urban wind at the test point, second version](img/urban_wind_copenhagen_2026-12-09_v2.png)
+
+| Value | First version | Present version |
+|---|---|---|
+| `K` | 0.01 to 0.14 | 0.15 to 0.20 |
+| Wind at the cyclist | 0.1 to 0.6 m/s | 0.5 to 1.8 m/s |
+| `D` | less than 5 degrees | less than 7 degrees |
+
+Comparison with the references of section 13.8:
+
+- Nakamura and Oke (1988) give approximately `K` = 0.23 for sector 0 at
+  this point (section 13.8). The present value is 0.16.
+- With the ratio 0.69 between the wind at 80 m and at 500 m (from the
+  logarithmic profile), the present values give a velocity ratio (Ng,
+  2009) of 0.10 to 0.14. This is between the values for streets (0.05 to
+  0.1) and for open spaces (0.3) in Hong Kong, which is reasonable for a
+  city with lower buildings.
+
+**Important:** the street at this point has `H/W` = 0.34, so the weight
+of the canyon formula is only 0.1. The result comes mostly from the
+sheltered value (0.2 x the wind at `2.2 H`), which is an extrapolation
+(section 13.6). The canyon ratios themselves are not tested by this
+point.
+
+### 13.10 Comparison with Eliasson et al. (2006)
+
+Eliasson et al. (2006) measured the wind in a street canyon in Göteborg
+(`H` approximately 15 m, `W` = 7.1 m, `H/W` = 2.1, street 340 degrees)
+with sonic anemometers at five levels in the canyon and three levels
+above the roof (R4 at approximately `2.2 H`). The data were for 13
+clear-sky days in 2003, 5 min means with a wind at R4 above 1.5 m/s.
+
+**Speed in the canyon** (Fig. 8b, `M / M_R4`, read from the figure,
+approximately +/- 0.05). The directions are relative to the axis of the
+canyon:
+
+| Wind direction | At `0.25 H` | `0.43 H` to `1.0 H` | At `1.4 H` |
+|---|---|---|---|
+| -23 to 23 (along) | 0.30 | 0.42 to 0.67 | 0.80 |
+| 23 to 68 | 0.22 | 0.25 to 0.33 | 0.72 |
+| 68 to 113 (across) | 0.20 | 0.18 to 0.25 | 0.74 |
+| 158 to 203 (along) | 0.15 | 0.20 to 0.43 | 0.75 |
+| 203 to 248 | 0.25 | 0.23 to 0.45 | 0.75 |
+| 248 to 293 (across) | 0.20 | 0.17 to 0.27 | 0.56 |
+| 293 to 338 | 0.42 | 0.55 to 0.65 | 0.65 |
+
+Conclusions for the model:
+
+1. Near the floor, the speed depends only a little on the direction. The
+   difference between along and across is clear only in the upper half of
+   the canyon. Thus the model uses one ratio for all directions.
+2. For a wind across the street, the speed is almost constant with height
+   (the paper: "Total wind speed, friction velocity and TKE are nearly
+   constant with height from 0.25 to 0.5H for cross-canyon flow"). The
+   exponential profile does not agree with this.
+3. The two directions along the street are different (0.30 and 0.15). The
+   paper explains some differences by the change of roughness from the
+   river and by the hill to the north-west. The model uses the mean.
+
+**Direction in the canyon** (Fig. 7): in the canyon, the wind blows along
+the axis of the canyon for almost all ambient directions. Only within a
+few degrees of perpendicular is it different, and there the wind is
+reflected ("northwesterly (southwesterly) winds become northeasterly
+(southeasterly) at the lower measurement levels"). This is the reason for
+the direction rule of section 13.4.
+
+**Logarithmic profile above the canyon** (Table 2, Fig. 8b): with the
+fitted `z_d` and `z0` of Table 2 (for example `z_d` = 9.6 m, `z0` = 1.8 m)
+and `H` = 15 m, the logarithmic profile gives `u(1.4 H) / u(2.2 H)` =
+0.72 to 0.77. The measured values are 0.56 to 0.81. This supports step 2
+of the model.
+
+**Macdonald et al. (1998) at this site** (Table 2): with the `lambda_p`
+and `lambda_f` of Table 2, the function `macdonald` gives:
+
+| Sector | `lambda_p` | `z_d` Macdonald | `z0` Macdonald | `z_d`, `z0` Bottema (paper) | `z_d`, `z0` fitted (paper) |
+|---|---|---|---|---|---|
+| 0 | 0.58 | 13.8 | 0.46 | 10.7, 2.1 | 7.3, 1.6 |
+| 90 | 0.72 | 17.3 | 0.10 | 11.4, 2.3 | 9.5, 1.8 |
+| 150 | 0.24 | 6.3 | 1.59 | 7.3, 1.5 | 8.7, 1.7 |
+| 180 | 0.33 | 9.2 | 1.27 | 8.7, 1.7 | 9.6, 1.8 |
+| 270 | 0.59 | 14.6 | 0.47 | 11.4, 2.2 | 9.6, 1.8 |
+| 330 | 0.77 | 19.0 | 0.06 | 12.6, 2.5 | 15.1, 2.3 |
+
+For `lambda_p` up to approximately 0.35, Macdonald agrees with the
+measurements. For dense areas (`lambda_p` > 0.5), Macdonald gives a `z0`
+that is 4 to 40 times too small and a `z_d` that is too large. The
+Copenhagen wedges have `lambda_p` = 0.24 to 0.41, so the effect there is
+small, but in dense old city centres it is large. Bottema (1997), used in
+the paper, agrees better; it is not implemented (section 14).
+
 ## 14. Parts that need checking
 
 | # | Item | Where | Status |
 |---|---|---|---|
-| 0 | **`K` is probably 3 to 5 times too low in streets** (section 13.8). The exponential canopy profile, with `a` from the 500 m wedge, gives too much reduction for a cyclist in a street. | `_canopy_factor` | **Most important.** Needs measurements or CFD, and probably a change of the model. The comparison range (0.2 to 0.5 of the open 10 m wind) is from memory and must also be checked. |
+| 0 | Canyon ratios `r` = 0.25 (`H/W` = 2.1) and 0.5 (`H/W` = 1), linear between | `canyon_ratios`, `canyon_ratio_aspects` | 0.25: from Eliasson et al. (2006), Fig. 8b, read from the figure (range 0.15 to 0.42). 0.5: from Nakamura and Oke (1988) through secondary sources, and a conversion. **Most important. Check against the papers, and add data for other `H/W`.** |
+| 0a | Sheltered ratio 0.2 for points that are not in a canyon | `sheltered_ratio` | **Extrapolation** of the cross-canyon value of Eliasson et al. Most of the result at the test point comes from this value (section 13.9). |
+| 0b | Ratios used at 1.2 m | `canyon_ratios` | Data are for `0.06 H` to `0.25 H`. No data below `0.25 H` in Eliasson et al. |
+| 0c | Direction rule: cross part x -0.2 (reflection) | `canyon_cross_direction_factor` | Qualitative agreement with Eliasson et al., Fig. 7. The value is an **estimate**. |
+| 0d | Mix of canyon and non-canyon formulas from `H/W` = 0.3 to 0.7 | `canyon_weight` | **Estimate.** |
+| 0e | Macdonald `z0` too small for dense areas (`lambda_p` > 0.5) | `macdonald` | **Found** with Table 2 of Eliasson et al. (section 13.10). Consider Bottema (1997) or a limit such as `z0 >= 0.1 H`. |
 | 1 | Macdonald (1998) equations and constants (`A` = 4.43, `beta` = 1.0, `C_D` = 1.2) | `urban_wind.macdonald` | Agree with the UMEP code. **Check against the paper.** |
-| 2 | Canopy coefficient `a = 9.6 lambda_f`, valid for `lambda_f` < 0.3 | `CANOPY_A_PER_LAMBDA_F` | From a secondary source only. **Check against Macdonald (2000).** Castro (2017) argues that the exponential form is not generally correct. |
+| 2 | Canopy coefficient `a = 9.6 lambda_f` | - | **No longer used** (section 13.6). |
 | 3 | Flow regime thresholds `H/W` = 0.3 and 0.7 (Oke, 1988) | `isolated_aspect`, `skimming_aspect` | Agree with several secondary sources. They depend on the length of the buildings, and are for 2-D canyons. **Check.** |
-| 4 | Factor for the wind across the street: 0.2 in skimming flow, linear change | `skimming_cross_factor`, `cross_factor` | **Estimate.** Replace with Soulhac et al. (2008), or calibrate. |
+| 4 | Factor for the wind across the street (speed) | - | **No longer used.** The speed in the canyon does not depend on the direction (section 13.6). |
 | 5 | Street canyon model of Soulhac et al. (2008) | - | **Not implemented.** |
 | 6 | Wake mix: `wake_start` = 2 h, `wake_end` = 15 h, linear | `_open_or_sheltered_wind` | **Estimate.** Not part of method B. Compare with wind-break and building-wake data. |
-| 7 | Upper limit of the canopy profile by the logarithmic profile | `_canopy_factor` | **Addition** to the published method. Check that it is reasonable. |
+| 7 | Sheltered value not more than the open-terrain value | `_open_or_sheltered_wind` | **Addition.** Replaces the limit of the first version. |
 | 8 | `z0 = max(z0_buildings, z0_land)` | `SectorMorphometry.z0` | **Estimate.** Other methods add the drag of the buildings and the ground. |
 | 9 | Land-cover `z0` values, and `z0` = 0.1 m for ground with no land cover | `buildings.LAND_COVER_Z0`, `background_z0` | Typical values from memory (Wieringa, 1993). **Check against the tables.** |
 | 10 | Building heights: 3.0 m per storey, 1.5 m per roof storey, median of neighbours in 200 m, default 10 m | `buildings.py` | **Estimates.** Near the test point (Copenhagen), no OSM building had `height`, and only about 30 % had `building:levels`. Most heights come from neighbours. **The largest source of error.** Compare with DHM. |
@@ -616,6 +748,21 @@ Check the details, equations and constants.
   Atmospheric Environment 32:1857-1864.
 - R. W. Macdonald (2000). Modelling the mean velocity profile in the
   urban canopy layer. Boundary-Layer Meteorology 97:25-45.
+- I. Eliasson, B. Offerle, C. S. B. Grimmond, S. Lindqvist (2006). Wind
+  fields and turbulence statistics in an urban street canyon. Atmospheric
+  Environment 40:1-16. doi:10.1016/j.atmosenv.2005.03.031. **Read in full**
+  (sections 13.6 and 13.10).
+- Y. Nakamura, T. R. Oke (1988). Wind, temperature and stability
+  conditions in an east-west oriented urban canyon. Atmospheric
+  Environment 22:2691-2700. (Reference from Eliasson et al. (2006); the
+  2/3 ratio is from secondary sources.)
+- E. Ng (2009). Policies and technical guidelines for urban planning of
+  high-density cities - air ventilation assessment (AVA) of Hong Kong.
+  Building and Environment 44:1478-1488. (Velocity ratios from a secondary
+  summary.)
+- W. J. Bottema (1997). Urban roughness modelling in relation to pollutant
+  dispersion. Atmospheric Environment 31:3059-3075. (Used for Table 2 of
+  Eliasson et al.; not in their reference list. Details from memory.)
 - R. M. Cionco (1965). A mathematical model for air flow in a vegetative
   canopy. Journal of Applied Meteorology 4:517-522.
 - C. S. B. Grimmond, T. R. Oke (1999). Aerodynamic properties of urban

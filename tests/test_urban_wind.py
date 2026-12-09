@@ -132,17 +132,63 @@ def test_canyon_is_found():
     assert t.aspect_ratio[0] == pytest.approx(0.75, rel=0.01)
 
 
-def test_canyon_channels_wind_along_street():
+def test_canyon_turns_wind_along_street():
     t = table(CANYON, bearing=0.0)
-    k_along, k_across = t.speed_factor[0, 0], t.speed_factor[0, 9]
-    assert k_along > 2 * k_across
-    # A north-west wind turns to blow along the street (from the north).
-    theta = 315.0
-    d = t.direction_change[0, int(theta / 10)]
-    assert d > 0
-    assert abs(((theta + d + 180) % 360) - 180) < 15  # near north
-    # Wind exactly across the street keeps its direction.
-    assert t.direction_change[0, 9] == pytest.approx(0.0, abs=1e-6)
+    # A north-west wind blows along the street (from the north), reflected
+    # slightly to the east (Eliasson et al. 2006, Fig. 7).
+    j = 31  # sector 310 degrees
+    theta = t.sectors[j]
+    d = t.direction_change[0, j]
+    rider = (theta + d) % 360
+    assert 0 < rider < 15
+    # A wind across the street is reflected near the floor.
+    assert abs(t.direction_change[0, 27]) == pytest.approx(180.0)
+    # Riding north into the north-west wind: almost all of the canyon wind is
+    # a headwind.
+    k, dd = t.at([theta])
+    assert uw.headwind(k[0, 0], theta + dd[0, 0], 0.0) > 0.95 * k[0, 0]
+
+
+def test_canyon_speed_is_ratio_of_wind_above_roofs():
+    # H/W = 0.75 > skimming_aspect, so only the canyon formula is used.
+    t = table(CANYON, bearing=0.0)
+    for j in (0, 9, 31):
+        m = uw.sector_morphometry(CANYON, X0, Y0, t.sectors[j], P)
+        above = uw.above_roof_factor(m, P.above_roof_height * 15.0, P)
+        assert t.speed_factor[0, j] == pytest.approx(
+            uw.canyon_ratio(0.75, P) * above, rel=0.02
+        )
+
+
+def test_eliasson_canyon_ratio():
+    # H/W = 2.1 (Eliasson et al. 2006): wind near the floor = 0.25 x wind at 2.2 H.
+    assert uw.canyon_ratio(2.1, P) == pytest.approx(0.25)
+    assert uw.canyon_ratio(3.0, P) == pytest.approx(0.25)
+    assert uw.canyon_ratio(1.0, P) == pytest.approx(0.5)
+    assert uw.canyon_ratio(1.55, P) == pytest.approx(0.375)
+
+
+def test_canyon_weight():
+    assert uw.canyon_weight(0.2, P) == 0.0
+    assert uw.canyon_weight(0.5, P) == pytest.approx(0.5)
+    assert uw.canyon_weight(1.0, P) == 1.0
+
+
+def test_shallow_canyon_mixes_with_open_formula():
+    # 15 m buildings 30 m apart: H/W = 0.5, weight 0.5.
+    s = surface(boxes=[(-35, -400, -15, 400), (15, -400, 35, 400)], heights=[15.0, 15.0])
+    mixed = table(s, bearing=0.0)
+    assert mixed.in_canyon[0]
+    no_canyon = table(s, bearing=0.0, isolated_aspect=10.0, skimming_aspect=11.0)
+    canyon_only = table(s, bearing=0.0, isolated_aspect=0.0, skimming_aspect=1e-9)
+    # H/W is approximately 0.5 (the grid convergence changes W a little).
+    w = uw.canyon_weight(mixed.aspect_ratio[0], P)
+    assert w == pytest.approx(0.5, abs=0.01)
+    np.testing.assert_allclose(
+        mixed.speed_factor,
+        (1 - w) * no_canyon.speed_factor + w * canyon_only.speed_factor,
+        rtol=1e-9,
+    )
 
 
 def test_wide_street_is_not_a_canyon():
@@ -154,12 +200,6 @@ def test_wide_street_is_not_a_canyon():
 def test_one_sided_street_is_not_a_canyon():
     s = surface(boxes=[(-30, -400, -10, 400)], heights=[15.0])
     assert not table(s).in_canyon[0]
-
-
-def test_cross_factor():
-    assert uw.cross_factor(0.1, P) == 1.0
-    assert uw.cross_factor(1.0, P) == pytest.approx(P.skimming_cross_factor)
-    assert uw.cross_factor(0.5, P) == pytest.approx((1 + P.skimming_cross_factor) / 2)
 
 
 # --- Using the table -------------------------------------------------------------
