@@ -41,6 +41,15 @@ def _default_cache_folder() -> Path:
     return Path(base) / "vind" / "osmnx"
 
 
+def use_default_cache() -> None:
+    """Put the osmnx cache in ``~/.cache/vind/osmnx``.
+
+    Does nothing if the caller already set the osmnx cache folder.
+    """
+    if str(ox.settings.cache_folder) == "./cache":
+        ox.settings.cache_folder = str(_default_cache_folder())
+
+
 def tag_values(value: object) -> set[str]:
     """Tag values of an edge; simplified edges can hold a list of values."""
     if value is None:
@@ -119,8 +128,7 @@ def download_network(
     times if the connection fails. Returns a projected graph; see
     :func:`prepare_graph`.
     """
-    if str(ox.settings.cache_folder) == "./cache":
-        ox.settings.cache_folder = str(_default_cache_folder())
+    use_default_cache()
     for tag in _EXTRA_WAY_TAGS:
         if tag not in ox.settings.useful_tags_way:
             ox.settings.useful_tags_way = [*ox.settings.useful_tags_way, tag]

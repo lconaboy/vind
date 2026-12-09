@@ -146,23 +146,9 @@ def open_meteo_wind(
     The function sends ``1 + 8 * 3 = 25`` locations to Open-Meteo. The free
     API counts each location as one call.
     """
-    stencil_lat, stencil_lon = _stencil(lat, lon)
-    time, tz, cells = fetch_wind_cells(
-        stencil_lat,
-        stencil_lon,
-        past_minutely_15=past_minutely_15,
-        forecast_minutely_15=forecast_minutely_15,
-        session=session,
-        url=url,
-        timeout=timeout,
-        retries=retries,
+    time, tz, used = _nearby_cells(
+        lat, lon, past_minutely_15, forecast_minutely_15, session, url, timeout, retries
     )
-    cells = _unique_cells(cells)
-    weights = interpolation_weights(
-        lat, lon, np.array([c.lat for c in cells]), np.array([c.lon for c in cells])
-    )
-    used = [(w, c) for w, c in zip(weights, cells, strict=True) if w != 0.0]
-
     speeds, directions, gusts = [], [], []
     for _, cell in used:
         h = height if elevation is None else elevation + height - cell.elevation
@@ -183,6 +169,73 @@ def open_meteo_wind(
         height=float(height),
         timezone=tz,
     )
+
+
+def open_meteo_reference_wind(
+    lat: float,
+    lon: float,
+    *,
+    past_minutely_15: int = 96,
+    forecast_minutely_15: int = 192,
+    session: requests.Session | None = None,
+    url: str = OPEN_METEO_FORECAST_URL,
+    timeout: float = 30.0,
+    retries: int = 3,
+) -> WindSeries:
+    """Wind at 80 m above the ground, for the urban wind model.
+
+    The 80 m speed and direction are interpolated horizontally, as in
+    :func:`open_meteo_wind`, with no change for height or elevation. At 80 m
+    the wind is above the buildings of most cities (``doc/urban_wind.md``,
+    section 4). Open-Meteo has no gusts at 80 m: ``gusts`` are the gusts at
+    10 m.
+    """
+    time, tz, used = _nearby_cells(
+        lat, lon, past_minutely_15, forecast_minutely_15, session, url, timeout, retries
+    )
+    w = np.array([w for w, _ in used])[:, None]
+    speeds = np.array([c.speed_80m for _, c in used])
+    return WindSeries(
+        time=time,
+        speed=np.sum(w * speeds, axis=0),
+        direction=blend_directions(np.array([c.direction_80m for _, c in used]), w * speeds),
+        gusts=np.sum(w * np.array([c.gusts_10m for _, c in used]), axis=0),
+        lat=float(lat),
+        lon=float(lon),
+        elevation=None,
+        height=UPPER_HEIGHT,
+        timezone=tz,
+    )
+
+
+def _nearby_cells(
+    lat: float,
+    lon: float,
+    past_minutely_15: int,
+    forecast_minutely_15: int,
+    session: requests.Session | None,
+    url: str,
+    timeout: float,
+    retries: int,
+) -> tuple[np.ndarray, str, list[tuple[float, WindCell]]]:
+    """Times, time zone, and the (weight, cell) pairs for interpolation."""
+    stencil_lat, stencil_lon = _stencil(lat, lon)
+    time, tz, cells = fetch_wind_cells(
+        stencil_lat,
+        stencil_lon,
+        past_minutely_15=past_minutely_15,
+        forecast_minutely_15=forecast_minutely_15,
+        session=session,
+        url=url,
+        timeout=timeout,
+        retries=retries,
+    )
+    cells = _unique_cells(cells)
+    weights = interpolation_weights(
+        lat, lon, np.array([c.lat for c in cells]), np.array([c.lon for c in cells])
+    )
+    used = [(w, c) for w, c in zip(weights, cells, strict=True) if w != 0.0]
+    return time, tz, used
 
 
 def fetch_wind_cells(

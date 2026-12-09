@@ -156,3 +156,14 @@ def test_interpolation_weights_inside_triangle():
     )
     assert w.sum() == pytest.approx(1.0)
     assert np.all(w >= 0) and w[3] == 0.0
+
+
+def test_reference_wind_uses_80m_values():
+    s = FakeOpenMeteo(lambda lat, lon: (5.0, 180.0, 9.0, 200.0, 8.0, 50.0))
+    r = wind.open_meteo_reference_wind(
+        55.6615555, 12.6075816, session=s, past_minutely_15=1, forecast_minutely_15=2
+    )
+    np.testing.assert_allclose(r.speed, 9.0)
+    np.testing.assert_allclose(r.direction, 200.0)
+    np.testing.assert_allclose(r.gusts, 8.0)  # 10 m gusts
+    assert r.height == 80.0 and r.elevation is None

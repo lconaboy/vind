@@ -163,6 +163,9 @@ rotated or projected grids. A triangulation accepts any set of points.
 
 ### 3.3 Interpolation in elevation
 
+Note: [urban_wind.md](urban_wind.md) proposes a replacement for this
+step, which includes the effects of buildings and open terrain.
+
 Each cell has wind data at 10 m and 80 m above its own ground. The
 ground of the cell is the mean terrain height in the cell. The target
 has a terrain elevation `z` (from `vind.elevation`, Copernicus DEM

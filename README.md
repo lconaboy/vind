@@ -8,7 +8,7 @@ The project has three components:
 
 1. Cycling power model (Dahmen et al., 2011). Status: complete.
 2. Route and elevation. Status: complete.
-3. Buildings from OpenStreetMap. Status: not started.
+3. Buildings from OpenStreetMap. Status: urban wind model (method B) complete, not yet used in the travel time.
 4. Weather data from Open-Meteo. Status: wind at a point is complete. Wind along a route is not started.
 
 ## Quick start
@@ -196,6 +196,18 @@ Open-Meteo does not interpolate in space. It gives the values of one grid cell o
 2. **Elevation.** Each grid cell has a ground height (the mean height of the terrain in the cell). For each cell, the module calculates the wind at the altitude of the target (terrain elevation plus height above the ground). Thus, on a hill above the mean terrain of the cell, the wind comes from higher in the wind profile. The wind profile is a power law, `u(h) = u_10 (h / 10 m)^alpha`. The exponent `alpha` comes from the speeds at 10 m and 80 m. The limits of `alpha` are 0 and 0.6. The limits of the height are 1 m and 200 m.
 
 The module interpolates the speed and the gusts as numbers. It interpolates the direction as a vector, weighted by the speed. Thus, 350 degrees and 10 degrees give 0 degrees.
+
+### Urban wind
+
+The module `vind.urban_wind` calculates the wind at the cyclist (1.2 m above the ground) from the wind at 80 m. It includes the effects of buildings and open terrain: shelter behind buildings, channelling along streets, and the change of direction in streets. It uses the buildings and the land cover from OpenStreetMap (`vind.buildings`).
+
+For each point and each wind direction, the module calculates a speed factor `K` and a direction change `D`. Then `u_rider = K u_80m` and `theta_rider = theta_80m + D`.
+
+```bash
+uv run python scripts/plot_urban_wind.py --lat 55.6615555 --lon 12.6075816 -o urban_wind.png
+```
+
+The method, its assumptions and the parts that must be checked are in [doc/urban_wind.md](doc/urban_wind.md). Some parameters are estimates and the model is not validated yet. The first results are probably too low in streets (see section 13.8 of the doc).
 
 ### Limits of the wind
 
