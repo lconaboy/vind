@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from os import PathLike
 
@@ -159,7 +160,7 @@ def travel_time(
     params: CyclistParameters,
     power: float,
     *,
-    headwind: float = 0.0,
+    headwind: float | Callable[[float, float], float] = 0.0,
     air_density: float = AIR_DENSITY,
     initial_speed: float = 1.0,
     max_speed: float | None = None,
@@ -169,7 +170,10 @@ def travel_time(
 
     Solves the Dahmen et al. (2011) model along the route; see
     :func:`vind.power.simulate`. ``max_speed`` [m/s] makes the rider brake
-    instead of going faster, e.g. on descents.
+    instead of going faster, e.g. on descents. ``headwind`` [m/s] is a
+    constant or a function ``headwind(t, x)`` of the time from the start [s]
+    and the distance [m], for example
+    :meth:`vind.route_wind.RouteWind.headwind`.
     """
     d, g = profile.distance, profile.gradient
 

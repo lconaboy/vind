@@ -6,12 +6,15 @@ import argparse
 import csv
 import sys
 from collections.abc import Sequence
+from datetime import datetime, timezone
 
 import numpy as np
+import requests
 
 from vind.matching import MatchingError
 from vind.power import CyclistParameters
 from vind.route import RouteProfile, TravelTime, profile_from_gpx, travel_time
+from vind.route_wind import RouteWind, route_wind
 
 
 def _format_duration(seconds: float) -> str:
@@ -19,26 +22,36 @@ def _format_duration(seconds: float) -> str:
     return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
-def _write_profile(path: str, profile: RouteProfile, result: TravelTime) -> None:
+def _write_profile(
+    path: str, profile: RouteProfile, result: TravelTime, wind: RouteWind | None = None
+) -> None:
     sim = result.simulation
+    # Time and speed at each sample, from the simulation (distance is
+    # monotonic in time because the speed stays positive).
+    time = np.interp(profile.distance, sim.distance, sim.time)
+    speed = np.interp(profile.distance, sim.distance, sim.speed)
+    header = ["distance_m", "lat", "lon", "elevation_m", "gradient", "time_s", "speed_m_s"]
+    columns = [profile.distance, profile.lat, profile.lon, profile.elevation,
+               profile.gradient, time, speed]
+    formats = ["{:.1f}", "{:.6f}", "{:.6f}", "{:.1f}", "{:.4f}", "{:.1f}", "{:.2f}"]
+    if wind is not None:
+        header += ["headwind_m_s", "wind_speed_factor_K"]
+        columns += [wind.headwind_along(profile.distance, time),
+                    wind.speed_factor_along(profile.distance, time)]
+        formats += ["{:.2f}", "{:.3f}"]
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(
-            ["distance_m", "lat", "lon", "elevation_m", "gradient", "time_s", "speed_m_s"]
-        )
-        # Time and speed at each sample, from the simulation (distance is
-        # monotonic in time because the speed stays positive).
-        time = np.interp(profile.distance, sim.distance, sim.time)
-        speed = np.interp(profile.distance, sim.distance, sim.speed)
-        for row in zip(
-            profile.distance, profile.lat, profile.lon, profile.elevation,
-            profile.gradient, time, speed, strict=True,
-        ):
-            d, lat, lon, ele, grad, t, v = row
-            writer.writerow(
-                [f"{d:.1f}", f"{lat:.6f}", f"{lon:.6f}", f"{ele:.1f}",
-                 f"{grad:.4f}", f"{t:.1f}", f"{v:.2f}"]
-            )
+        writer.writerow(header)
+        for row in zip(*columns, strict=True):
+            writer.writerow([fmt.format(v) for fmt, v in zip(formats, row, strict=True)])
+
+
+def _parse_start(text: str | None) -> datetime:
+    """Start time from ISO 8601 text. With no time zone: local time."""
+    if not text:
+        return datetime.now(timezone.utc)
+    t = datetime.fromisoformat(text)
+    return t.astimezone(timezone.utc)
 
 
 def _time_command(args: argparse.Namespace) -> int:
@@ -54,17 +67,51 @@ def _time_command(args: argparse.Namespace) -> int:
     except MatchingError as e:
         print(f"error: could not match the route to OpenStreetMap: {e}", file=sys.stderr)
         return 1
+    except requests.RequestException as e:
+        print(f"error: could not download the OpenStreetMap network: {e}", file=sys.stderr)
+        return 1
     max_speed = args.max_speed / 3.6 if args.max_speed else None
     result = travel_time(profile, params, args.power, max_speed=max_speed)
+    still = result
+    wind = None
+    if args.wind:
+        start = _parse_start(args.start)
+        try:
+            wind = route_wind(
+                profile.lat, profile.lon, profile.distance, start,
+                duration=max(2.0 * still.time, 3600.0),
+            )
+        except requests.RequestException as e:
+            print(f"error: could not download the wind or the buildings: {e}", file=sys.stderr)
+            return 1
+        result = travel_time(profile, params, args.power, max_speed=max_speed,
+                             headwind=wind.headwind)
+        if not wind.covers(result.time):
+            print("warning: the wind data does not cover the full ride; the nearest "
+                  "values were used", file=sys.stderr)
 
     print(f"Distance:  {profile.length / 1000:.2f} km")
     print(f"Climb:     {profile.elevation_gain:.0f} m")
     print(f"Descent:   {profile.elevation_loss:.0f} m")
     print(f"Power:     {args.power:.0f} W")
+    if wind is not None:
+        local = wind.start.astype(datetime).replace(tzinfo=timezone.utc).astimezone()
+        j = int(np.argmin(np.abs((wind.time - wind.start).astype(float))))
+        sim = result.simulation
+        head = wind.headwind_along(profile.distance,
+                                   np.interp(profile.distance, sim.distance, sim.time))
+        print(f"Start:     {local:%Y-%m-%d %H:%M %Z}")
+        print(f"Wind:      {wind.reference.speed[j]:.1f} m/s from "
+              f"{wind.reference.direction[j]:.0f} deg at 80 m; "
+              f"at the cyclist {head.mean():+.1f} m/s headwind (mean)")
     print(f"Time:      {_format_duration(result.time)}")
     print(f"Speed:     {result.average_speed * 3.6:.1f} km/h (average)")
+    if wind is not None:
+        delay = result.time - still.time
+        print(f"No wind:   {_format_duration(still.time)} "
+              f"(wind {'delay' if delay >= 0 else 'gain'} {_format_duration(abs(delay))})")
     if args.output:
-        _write_profile(args.output, profile, result)
+        _write_profile(args.output, profile, result, wind)
         print(f"Profile written to {args.output}")
     return 0
 
@@ -92,6 +139,11 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--crr", type=float, default=0.004, help="rolling friction factor (default: 0.004)")
     t.add_argument("--max-speed", type=float, default=None, help="brake above this speed [km/h]")
     t.add_argument("--buffer", type=float, default=500.0, help="network area around the route [m] (default: 500)")
+    t.add_argument("--wind", action="store_true",
+                   help="include the wind (Open-Meteo forecast and buildings from OSM)")
+    t.add_argument("--start", default=None,
+                   help="start of the ride, ISO 8601, e.g. 2026-12-10T08:00 "
+                        "(local time if no time zone; default: now)")
     t.add_argument("-o", "--output", help="write the profile to this CSV file")
     t.set_defaults(func=_time_command)
     return parser

@@ -2,7 +2,8 @@
 
 Status: method B is implemented (`vind.buildings`, `vind.urban_wind`,
 `vind.wind.open_meteo_reference_wind`). The headwind along a route
-(phase 2) is not connected to `travel_time` yet. Section 13 describes the
+(phase 2) is in `vind.route_wind` and is used by `travel_time` and
+`vind time --wind` (section 13.12). Section 13 describes the
 implementation and its differences from this design. The model below the
 roofs was changed after a comparison with the measurements of Eliasson et
 al. (2006) (sections 13.6, 13.9 and 13.10). The roughness of the
@@ -414,6 +415,11 @@ There is not much measured wind data at street level. Proposed checks:
 5. **Trees and gusts.**
 6. **Validation** (section 10). This continues during all phases.
 
+Status (2026-12-10): phases 1 to 4 are done (method B, with the changes
+of section 13); phase 2 is done in `vind.route_wind` (section 13.12);
+phase 5 is not started; phase 6 is done for weather stations only
+([validation.md](validation.md)).
+
 ## 12. Open questions
 
 1. Cyclist height: 1.0 m or 1.5 m? (This changes `K` by approximately
@@ -436,6 +442,8 @@ There is not much measured wind data at street level. Proposed checks:
 | `src/vind/buildings.py` | `download_surface`: buildings and land cover from OSM (osmnx, same cache as the network). Height rules (section 6.1), `z0` table for land cover (section 6.3). |
 | `src/vind/urban_wind.py` | `transfer_function` (gives a `TransferTable` with `K`, `D` and the morphometric values for each point and sector), `rider_wind`, `headwind`, `path_bearings`, `macdonald`. |
 | `src/vind/wind.py` | `open_meteo_reference_wind`: the 80 m wind, interpolated horizontally (section 4, option 1). |
+| `src/vind/route_wind.py` | `route_wind`: headwind along a route as a function of distance and time, for `travel_time` (section 13.12). |
+| `src/vind/dmi.py`, `scripts/validate_dmi.py` | Validation with DMI weather stations ([validation.md](validation.md)). |
 | `scripts/plot_urban_wind.py` | Calculates and plots `K`, `D`, a map of the buildings, and the wind at the cyclist at a point. |
 | `tests/test_urban_wind.py` | Offline tests with synthetic buildings. |
 
@@ -832,6 +840,42 @@ dense areas (`lambda_p` > 0.5).
 **Decision:** Bottema (staggered) is the default
 (`roughness_method = "bottema"`). Macdonald is still available.
 
+### 13.12 Wind along a route (phase 2)
+
+`vind.route_wind.route_wind` connects the model to the travel time:
+
+1. `K` and `D` at each profile point (25 m spacing), with the direction of
+   travel (`path_bearings`) as the direction of the street. Buildings and
+   land cover are downloaded in a buffer of 590 m (wedge length + canyon
+   search + 50 m) around the route.
+2. One reference wind (80 m) from Open-Meteo at the middle point of the
+   route, for the 15-minute steps from the start of the ride to
+   `start + duration`. The CLI uses `duration` = 2 times the time without
+   wind (at least 1 hour).
+3. The headwind at each point and step, `w = K u_ref cos(theta_ref + D -
+   theta_travel)`, smoothed along the route with a Gaussian filter
+   (standard deviation 25 m).
+4. `RouteWind.headwind(t, x)` interpolates `w` bilinearly in distance and
+   time; `travel_time(..., headwind=wind.headwind)` gives it to the solver.
+
+Because the direction of travel is the direction of the street, the
+canyon model turns the wind to the axis of the road the cyclist rides on.
+On a street canyon, a wind at 45 degrees to the street becomes almost a
+pure headwind or tailwind (test `test_canyon_along_route_gives_headwind_along_street`).
+
+**Not yet run on a real route.** On 2026-12-10 the public Overpass
+server refused the download of the street network for
+`tests/data/crawl.gpx` ([validation.md](validation.md), section 1.1), so
+`vind time --wind` was tested only offline (`tests/test_route_wind.py`,
+with synthetic routes, buildings and reference winds).
+
+**Parts to check:** one reference wind for the full route (correct for
+routes of some kilometres); the smoothing length (25 m, an estimate); at
+crossings the direction of travel is not the direction of the cross
+street, so the canyon test uses the street the cyclist rides on; the
+direction of travel comes from the profile points and can be noisy on
+short, curved segments.
+
 ## 14. Parts that need checking
 
 | # | Item | Where | Status |
@@ -859,6 +903,7 @@ dense areas (`lambda_p` > 0.5).
 | 13 | Size of the upwind wedge (half-angle 15 degrees, length 500 m) | `sector_half_angle`, `sector_length` | **Choice.** Grimmond and Oke (1999) and UMEP use similar search distances. Check the sensitivity. |
 | 14 | Canyon search: 40 m to each side, 3 positions 10 m apart | `canyon_search`, `canyon_offsets` | **Choice.** Very wide streets and squares are not canyons. |
 | 15 | Neutral stability | all profiles | **Assumption** (section 9). |
+| 15a | Wind along a route: one reference wind, smoothing 25 m | `route_wind` | **Choices** (section 13.12). |
 | 16 | Results in real streets | - | **Not validated** in streets. Weather stations: see [validation.md](validation.md) (open terrain correct within about 5 %; trees missing; shelter by small buildings too strong). |
 | 17 | References | section 15 | Given from memory, except where this table says otherwise. **Check.** |
 

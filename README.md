@@ -8,8 +8,8 @@ The project has three components:
 
 1. Cycling power model (Dahmen et al., 2011). Status: complete.
 2. Route and elevation. Status: complete.
-3. Buildings from OpenStreetMap. Status: urban wind model (method B) complete, not yet used in the travel time.
-4. Weather data from Open-Meteo. Status: wind at a point is complete. Wind along a route is not started.
+3. Buildings from OpenStreetMap. Status: urban wind model (method B) complete.
+4. Weather data from Open-Meteo. Status: wind at a point and along a route is complete. It is used in the travel time with `--wind`.
 
 ## Quick start
 
@@ -34,6 +34,14 @@ Speed:     15.2 km/h (average)
 ```
 
 To write the profile (distance, position, elevation, gradient, time and speed) to a CSV file, add `-o profile.csv`. To see all the options, run `uv run vind time --help`.
+
+To include the wind, add `--wind`, and optionally the start time of the ride:
+
+```bash
+uv run vind time route.gpx --power 200 --mass 70 --wind --start 2026-12-10T08:00
+```
+
+The start time is local time if it has no time zone. The default is now. The wind comes from the Open-Meteo forecast (up to about 9 days ahead, or some days in the past), and the buildings and land cover from OpenStreetMap. The output then also shows the wind at 80 m at the start, the mean headwind at the cyclist, and the time without wind. With `-o`, the CSV file also contains the headwind and the speed factor `K` at each point. See [Wind along a route](#wind-along-a-route).
 
 ## Power model
 
@@ -164,7 +172,7 @@ The module smooths the elevation with a Gaussian filter (standard deviation 50 m
 - The power is constant along the full route.
 - The model does not include stops, traffic or corners.
 - On descents, the speed can become high. Use `--max-speed` (or `max_speed`) to set a maximum speed. Above this speed, the cyclist brakes.
-- The model does not include wind yet.
+- Without `--wind`, the model does not include wind.
 
 ## Wind
 
@@ -208,6 +216,29 @@ uv run python scripts/plot_urban_wind.py --lat 55.6615555 --lon 12.6075816 -o ur
 ```
 
 The method, its assumptions and the parts that must be checked are in [doc/urban_wind.md](doc/urban_wind.md). Some parameters are estimates and the model is not validated yet. The wind below the roofs uses measured ratios from Eliasson et al. (2006) and Nakamura and Oke (1988) (see sections 13.6 and 13.10 of the doc).
+
+### Wind along a route
+
+The module `vind.route_wind` gives the headwind along a route as a function of distance and time:
+
+1. It calculates `K` and `D` at each point of the profile. The direction of travel is used as the direction of the street.
+2. It gets the Open-Meteo wind at 80 m for the time of the ride, at the middle point of the route.
+3. It calculates the headwind `w = K u_80m cos(theta_80m + D - theta_travel)` at each point and each 15-minute step, and smooths it along the route (25 m).
+4. `RouteWind.headwind(t, x)` interpolates the headwind. `travel_time` accepts it as `headwind`.
+
+```python
+from datetime import datetime, timezone
+from vind import CyclistParameters
+from vind.route import profile_from_gpx, travel_time
+from vind.route_wind import route_wind
+
+profile = profile_from_gpx("route.gpx")
+start = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+wind = route_wind(profile.lat, profile.lon, profile.distance, start)
+result = travel_time(profile, CyclistParameters(mass_cyclist=70.0), power=200.0, headwind=wind.headwind)
+```
+
+Limits: one reference wind for the full route; the wind model is not validated in streets (see below).
 
 ### Validation
 

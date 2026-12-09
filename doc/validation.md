@@ -11,7 +11,7 @@ There are three levels of validation:
 |---|---|---|
 | 1. Weather stations (DMI) | The reference wind (Open-Meteo, 80 m) and the profile down to the anemometer height, above open terrain, sea and suburbs. | **Done** (section 1). |
 | 2. Street measurements | The wind at the cyclist height in streets (canyon ratios, sheltered ratio, direction). | **Not done.** Needs field work (section 2). |
-| 3. Ride times | The full chain: wind, power model, route. | **Not done.** Needs rides on windy days (section 3), and the wind in `travel_time`. |
+| 3. Ride times | The full chain: wind, power model, route. | **Not done.** Needs rides on windy days (section 3). The wind is now in `travel_time` (`vind time --wind`). |
 
 ## 1. Weather stations (DMI)
 
@@ -169,7 +169,8 @@ the wind and the street.
 ## 3. Ride times (procedure, not done)
 
 The aim is to test whether the wind model improves the predicted ride
-times. This needs the wind in `travel_time` first.
+times. Use `vind time ROUTE.gpx --power P --mass M --wind --start TIME`,
+and the same command without `--wind`.
 
 - Ride the same route (a loop with sections in several directions, or the
   same route in the two directions) on days with different winds,
