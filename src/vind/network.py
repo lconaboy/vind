@@ -10,6 +10,7 @@ import numpy as np
 import osmnx as ox
 from shapely.geometry import LineString, Polygon
 
+from vind import osm_local
 from vind.gpx import RoutePoints
 from vind.overpass import prepare_osmnx
 
@@ -123,7 +124,9 @@ def route_polygon(points: RoutePoints, buffer: float = 500.0) -> Polygon:
 def download_network(points: RoutePoints, buffer: float = 500.0) -> nx.MultiDiGraph:
     """Download the cycling network around a route from OpenStreetMap.
 
-    Uses the Overpass API through osmnx. Responses are cached in
+    If the environment variable ``OSM_DATA_DIR`` is set, the network is read
+    from the local ``.osm.pbf`` file there (:mod:`vind.osm_local`).
+    Otherwise it is downloaded from the Overpass API through osmnx. Responses are cached in
     ``~/.cache/vind/osmnx`` (or ``$XDG_CACHE_HOME``) unless the osmnx cache
     folder was set by the caller. Retries follow the rules of the public
     Overpass server (:mod:`vind.overpass`); if the server cannot be reached,
@@ -136,9 +139,14 @@ def download_network(points: RoutePoints, buffer: float = 500.0) -> nx.MultiDiGr
             ox.settings.useful_tags_way = [*ox.settings.useful_tags_way, tag]
 
     polygon = route_polygon(points, buffer)
-    G = ox.graph_from_polygon(
-        polygon, custom_filter=BIKE_FILTERS, simplify=False, retain_all=True
-    )
+    if osm_local.local_pbf() is not None:
+        G = osm_local.graph_from_polygon(
+            polygon, BIKE_FILTERS, simplify=False, retain_all=True
+        )
+    else:
+        G = ox.graph_from_polygon(
+            polygon, custom_filter=BIKE_FILTERS, simplify=False, retain_all=True
+        )
     # Keep bridges and tunnels as separate edges, so that their elevation can
     # be treated apart from the terrain on either side.
     G = ox.simplify_graph(G, edge_attrs_differ=["bridge", "tunnel"])

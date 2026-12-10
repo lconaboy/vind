@@ -124,6 +124,14 @@ the station (`Station.standard_z0`). For regular use, the OSM data should
 come from a source that allows it: a regional extract (for example from
 Geofabrik) read locally, or an own Overpass server.
 
+**Change made (2026-12-10):** if the environment variable `OSM_DATA_DIR`
+is set, vind reads the OSM data from a local `.osm.pbf` extract with
+pyrosm (`vind.osm_local`). Checked against the Overpass responses in the
+osmnx cache: the buildings (750, same total area), the land cover (44
+polygons, same area), the building heights (same sources) and the street
+network (45 nodes, 100 edges, same length) around the Copenhagen test
+point are the same.
+
 **Change made (2026-12-10):** the old code retried a refused connection
 three times after 5 to 20 s, which is what a banned client must not do.
 All Overpass queries now go through `vind.overpass`, which follows the

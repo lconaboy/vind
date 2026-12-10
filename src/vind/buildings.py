@@ -28,6 +28,7 @@ from pyproj import CRS
 from scipy.spatial import cKDTree
 from shapely.geometry.base import BaseGeometry
 
+from vind import osm_local
 from vind.network import use_default_cache
 
 LEVEL_HEIGHT = 3.0
@@ -260,7 +261,8 @@ def _areas(gdf) -> np.ndarray:
 def download_surface(polygon: BaseGeometry) -> UrbanSurface:
     """Download buildings and land cover in a lat/lon polygon from OSM.
 
-    Uses the Overpass API through osmnx, with the same cache as
+    Reads the local ``.osm.pbf`` file if ``OSM_DATA_DIR`` is set; otherwise
+    uses the Overpass API through osmnx, with the same cache as
     :func:`vind.network.download_network`. The result is projected to UTM.
     """
     use_default_cache()
@@ -311,9 +313,12 @@ def download_surface(polygon: BaseGeometry) -> UrbanSurface:
 def _features(polygon: BaseGeometry, tags: dict):
     """OSM features with the tags, or None if there are none.
 
-    Retries follow the rules of the public Overpass server
-    (:mod:`vind.overpass`).
+    From the local ``.osm.pbf`` file if ``OSM_DATA_DIR`` is set
+    (:mod:`vind.osm_local`); otherwise from Overpass, with retries that
+    follow the rules of the public server (:mod:`vind.overpass`).
     """
+    if osm_local.local_pbf() is not None:
+        return osm_local.features_from_polygon(polygon, tags)
     try:
         return ox.features_from_polygon(polygon, tags=tags)
     except InsufficientResponseError:

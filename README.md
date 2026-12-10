@@ -146,6 +146,19 @@ On one-way streets, cycling in the opposite direction is permitted only if the s
 
 The first download for an area can take some minutes, because the public Overpass server is slow. The module keeps the data in `~/.cache/vind/osmnx`. The next download for the same area is fast.
 
+#### Local OSM data
+
+You can use a downloaded OSM extract instead of the Overpass API. Put a `.osm.pbf` file (for example `denmark-latest.osm.pbf` from [Geofabrik](https://download.geofabrik.de/)) in a directory, and set the environment variable `OSM_DATA_DIR` to that directory:
+
+```bash
+export OSM_DATA_DIR=~/osm_data
+uv run vind time route.gpx --power 200 --mass 70 --wind
+```
+
+If `OSM_DATA_DIR` is set, vind reads the street network, the buildings and the land cover from the newest `*.osm.pbf` file in it, with [pyrosm](https://github.com/pyrosm/pyrosm) (module `vind.osm_local`), and does not use Overpass. The route must be in the extract. The first read of an area crops it from the extract (about 40 s for Denmark, with less than 300 MB of memory) and keeps the crop in `~/.cache/vind/osm`; the next reads of the same area take a few seconds. The street network is built from the same Overpass filters and with the same osmnx steps as the online download, so the graph is the same.
+
+#### Overpass
+
 The public Overpass server bans addresses that send too many queries or retry too fast. Thus, all Overpass queries go through `vind.overpass`, which follows the rules of the [Overpass guide on IP bans](https://overpass.ch/guides/overpass-api-ip-banned):
 
 - It sends one query at a time, with a `User-Agent` that names vind, and keeps all results in the cache.

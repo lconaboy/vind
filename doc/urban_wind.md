@@ -863,11 +863,25 @@ canyon model turns the wind to the axis of the road the cyclist rides on.
 On a street canyon, a wind at 45 degrees to the street becomes almost a
 pure headwind or tailwind (test `test_canyon_along_route_gives_headwind_along_street`).
 
-**Not yet run on a real route.** On 2026-12-10 the public Overpass
-server refused the download of the street network for
-`tests/data/crawl.gpx` ([validation.md](validation.md), section 1.1), so
-`vind time --wind` was tested only offline (`tests/test_route_wind.py`,
-with synthetic routes, buildings and reference winds).
+**First run on a real route** (2026-12-10, `tests/data/crawl.gpx`,
+Copenhagen, with the local OSM data of `OSM_DATA_DIR`, see the README;
+the public Overpass server had refused the download):
+
+```
+vind time tests/data/crawl.gpx --power 200 --mass 70 --wind
+Distance:  4.75 km
+Start:     2026-12-10 12:39 UTC
+Wind:      3.9 m/s from 279 deg at 80 m; at the cyclist +0.9 m/s headwind (mean)
+Time:      0:09:15
+No wind:   0:08:44 (wind delay 0:00:30)
+```
+
+The route goes north-west (bearing 295 to 340 degrees) against a west
+wind, so the headwind is positive on all of it (0.2 to 1.6 m/s). `K` is
+0.14 to 0.56 (mean 0.27): the wind at the cyclist is about a quarter of
+the wind at 80 m. The run took 52 s (crop of the extract, network, 192
+points x 36 sectors, Open-Meteo). The values are plausible but not
+validated (validation.md, sections 2 and 3).
 
 **Parts to check:** one reference wind for the full route (correct for
 routes of some kilometres); the smoothing length (25 m, an estimate); at
