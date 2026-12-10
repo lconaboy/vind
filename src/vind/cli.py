@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import shutil
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -11,6 +12,12 @@ from datetime import datetime, timezone
 import numpy as np
 import requests
 
+from vind.departures import (
+    departure_forecast,
+    departure_times,
+    plot_text,
+    wind_duration,
+)
 from vind.matching import MatchingError
 from vind.power import BIKE_PRESETS, cyclist_parameters
 from vind.route import RouteProfile, TravelTime, profile_from_gpx, travel_time
@@ -60,7 +67,7 @@ def _parse_start(text: str | None) -> datetime:
     return t.astimezone(timezone.utc)
 
 
-def _time_command(args: argparse.Namespace) -> int:
+def _params(args: argparse.Namespace):
     changes = {
         name: value
         for name, value in (
@@ -71,14 +78,33 @@ def _time_command(args: argparse.Namespace) -> int:
         )
         if value is not None
     }
-    params = cyclist_parameters(args.mass, args.bike, **changes)
+    return cyclist_parameters(args.mass, args.bike, **changes)
+
+
+def _load_profile(args: argparse.Namespace) -> RouteProfile | None:
+    """The route profile, or None after an error message."""
     try:
-        profile = profile_from_gpx(args.route, buffer=args.buffer)
+        return profile_from_gpx(args.route, buffer=args.buffer)
     except MatchingError as e:
         print(f"error: could not match the route to OpenStreetMap: {e}", file=sys.stderr)
-        return 1
     except requests.RequestException as e:
         print(f"error: could not download the OpenStreetMap network: {e}", file=sys.stderr)
+    return None
+
+
+def _print_route(profile: RouteProfile, args: argparse.Namespace, params) -> None:
+    print(f"Distance:  {profile.length / 1000:.2f} km")
+    print(f"Climb:     {profile.elevation_gain:.0f} m")
+    print(f"Descent:   {profile.elevation_loss:.0f} m")
+    print(f"Power:     {args.power:.0f} W")
+    print(f"Bike:      {_BIKE_NAMES[args.bike]}, {params.mass_bicycle:g} kg, "
+          f"drag area {params.drag_area:.2f} m^2, rolling {params.rolling_resistance:g}")
+
+
+def _time_command(args: argparse.Namespace) -> int:
+    params = _params(args)
+    profile = _load_profile(args)
+    if profile is None:
         return 1
     max_speed = args.max_speed / 3.6 if args.max_speed else None
     result = travel_time(profile, params, args.power, max_speed=max_speed)
@@ -100,12 +126,7 @@ def _time_command(args: argparse.Namespace) -> int:
             print("warning: the wind data does not cover the full ride; the nearest "
                   "values were used", file=sys.stderr)
 
-    print(f"Distance:  {profile.length / 1000:.2f} km")
-    print(f"Climb:     {profile.elevation_gain:.0f} m")
-    print(f"Descent:   {profile.elevation_loss:.0f} m")
-    print(f"Power:     {args.power:.0f} W")
-    print(f"Bike:      {_BIKE_NAMES[args.bike]}, {params.mass_bicycle:g} kg, "
-          f"drag area {params.drag_area:.2f} m^2, rolling {params.rolling_resistance:g}")
+    _print_route(profile, args, params)
     if wind is not None:
         local = wind.start.astype(datetime).replace(tzinfo=timezone.utc).astimezone()
         j = int(np.argmin(np.abs((wind.time - wind.start).astype(float))))
@@ -128,20 +149,65 @@ def _time_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="vind", description="Wind and travel time for cycling routes."
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
+def _signed_duration(seconds: float) -> str:
+    return ("+" if seconds >= 0 else "-") + _format_duration(abs(seconds))
 
-    t = sub.add_parser(
-        "time",
-        help="time to ride a route at constant power",
-        description=(
-            "Match a GPX route to the OpenStreetMap cycling network, find its "
-            "elevation profile, and calculate the time to ride it at constant power."
-        ),
-    )
+
+def _forecast_command(args: argparse.Namespace) -> int:
+    params = _params(args)
+    profile = _load_profile(args)
+    if profile is None:
+        return 1
+    max_speed = args.max_speed / 3.6 if args.max_speed else None
+    start = _parse_start(args.start)
+    try:
+        departures = departure_times(start, args.hours, args.step)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    still = travel_time(profile, params, args.power, max_speed=max_speed).time
+    try:
+        wind = route_wind(profile.lat, profile.lon, profile.distance, start,
+                          duration=wind_duration(args.hours, still))
+    except requests.RequestException as e:
+        print(f"error: could not download the wind or the buildings: {e}", file=sys.stderr)
+        return 1
+    fc = departure_forecast(profile, params, args.power, wind, departures, max_speed=max_speed)
+
+    def local(i: int) -> datetime:
+        return fc.departure[i].astype(datetime).replace(tzinfo=timezone.utc).astimezone()
+
+    _print_route(profile, args, params)
+    print(f"No wind:   {_format_duration(fc.time_without_wind)}")
+    print(f"Now:       {local(0):%a %H:%M %Z}  {_format_duration(fc.time[0])} "
+          f"(wind {_signed_duration(fc.wind_delay[0])})")
+    for label, i in (("Fastest", fc.best), ("Slowest", fc.worst)):
+        print(f"{label + ':':10s} {local(i):%a %H:%M %Z}  {_format_duration(fc.time[i])} "
+              f"(wind {_signed_duration(fc.wind_delay[i])}, "
+              f"{_signed_duration(fc.change[i])} against now)")
+    if not fc.covered.all():
+        print(f"warning: the wind data does not cover {int((~fc.covered).sum())} of the "
+              f"{len(fc.covered)} departures; the nearest values were used", file=sys.stderr)
+    if not args.no_plot:
+        size = shutil.get_terminal_size((100, 24))
+        width = args.width or min(size.columns, 120)
+        height = args.height or max(12, min(size.lines - 10, 24))
+        print()
+        print(plot_text(fc, width=width, height=height, colorless=not sys.stdout.isatty()))
+    if args.output:
+        with open(args.output, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["departure_utc", "departure_local", "time_s", "wind_delay_s",
+                             "change_s", "wind_covered"])
+            for i in range(len(fc.departure)):
+                writer.writerow([f"{fc.departure[i]}Z", local(i).isoformat(timespec="minutes"),
+                                 f"{fc.time[i]:.1f}", f"{fc.wind_delay[i]:.1f}",
+                                 f"{fc.change[i]:.1f}", int(fc.covered[i])])
+        print(f"Forecast written to {args.output}")
+    return 0
+
+
+def _add_rider_arguments(t: argparse.ArgumentParser) -> None:
     t.add_argument("route", help="GPX file (track, route or waypoints)")
     t.add_argument("--power", type=float, required=True, help="pedal power [W]")
     t.add_argument("--mass", type=float, required=True, help="cyclist mass [kg]")
@@ -157,7 +223,25 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--crr", type=float, default=None,
                    help="rolling friction factor (road: 0.004, city: 0.007)")
     t.add_argument("--max-speed", type=float, default=None, help="brake above this speed [km/h]")
-    t.add_argument("--buffer", type=float, default=500.0, help="network area around the route [m] (default: 500)")
+    t.add_argument("--buffer", type=float, default=500.0,
+                   help="network area around the route [m] (default: 500)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="vind", description="Wind and travel time for cycling routes."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    t = sub.add_parser(
+        "time",
+        help="time to ride a route at constant power",
+        description=(
+            "Match a GPX route to the OpenStreetMap cycling network, find its "
+            "elevation profile, and calculate the time to ride it at constant power."
+        ),
+    )
+    _add_rider_arguments(t)
     t.add_argument("--wind", action="store_true",
                    help="include the wind (Open-Meteo forecast and buildings from OSM)")
     t.add_argument("--start", default=None,
@@ -165,6 +249,28 @@ def build_parser() -> argparse.ArgumentParser:
                         "(local time if no time zone; default: now)")
     t.add_argument("-o", "--output", help="write the profile to this CSV file")
     t.set_defaults(func=_time_command)
+
+    f = sub.add_parser(
+        "forecast",
+        help="change of the journey time due to the wind, against the departure time",
+        description=(
+            "Calculate the time to ride a route with the forecast wind for a range of "
+            "departure times, and plot the change of the journey time against leaving "
+            "now (or at --start) in the terminal."
+        ),
+    )
+    _add_rider_arguments(f)
+    f.add_argument("--start", default=None,
+                   help="first departure, ISO 8601 (local time if no time zone; default: now)")
+    f.add_argument("--hours", type=float, default=24.0,
+                   help="departures from the first one to this many hours later (default: 24)")
+    f.add_argument("--step", type=float, default=15.0,
+                   help="minutes between departures (default: 15)")
+    f.add_argument("--width", type=int, default=None, help="plot width [columns] (default: terminal)")
+    f.add_argument("--height", type=int, default=None, help="plot height [rows] (default: terminal)")
+    f.add_argument("--no-plot", action="store_true", help="do not draw the plot")
+    f.add_argument("-o", "--output", help="write the departures and journey times to this CSV file")
+    f.set_defaults(func=_forecast_command)
     return parser
 
 

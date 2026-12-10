@@ -41,6 +41,34 @@ uv run vind time route.gpx --power 100 --mass 70 --bike city
 
 The options `--bike-mass`, `--cd`, `--area` and `--crr` change single values of the preset. See [doc/bike_presets.md](doc/bike_presets.md) for the values and their sources.
 
+To see how the wind changes the journey time over the next hours, use `vind forecast`. It calculates the journey time for departures every 15 minutes (`--step`) for the next 24 hours (`--hours`), and plots in the terminal the change of the journey time against leaving now (or at `--start`):
+
+```bash
+uv run vind forecast route.gpx --power 100 --mass 70 --bike city
+```
+
+```
+No wind:   0:17:17
+Now:       Thu 17:38 UTC  0:18:39 (wind +0:01:23)
+Fastest:   Thu 17:38 UTC  0:18:39 (wind +0:01:23, +0:00:00 against now)
+Slowest:   Fri 17:38 UTC  0:21:34 (wind +0:04:18, +0:02:55 against now)
+
+    Change of journey time due to the wind, against leaving now [min]   
+  ┌────────────────────────────────────────────────────────────────────┐
++3┤                                                                  ⢀⠄│
+  │                                                          ⢀⡠⠤⠤⠤⠤⠤⠔⠃ │
++2┤             ⢀⣀⣀⣀⣀⣀       ⢀⡠⠤⡄       ⢀⣀⡠⠔⠒⠉⠉⠒⢄⡀      ⢀⠤⠤⠤⠔⠁         │
+  │      ⡠⠒⠒⠒⠒⠉⠉⠁     ⠉⠉⠉⠒⠒⠒⠒⠁  ⠈⠑⢄⣀⠔⠊⠉⠉⠁        ⠈⠢⠤⠤⡠⠤⠊⠁              │
++1┤     ⡜                                                              │
+  │  ⢀⡠⠊                                                               │
++0┼⠐⠉⠁─────────────────────────────────────────────────────────────────┤
+  └───────┬──────────┬──────────┬──────────┬──────────┬──────────┬─────┘
+        20:00      00:00      04:00      08:00      12:00      16:00    
+                             departure (UTC)
+```
+
+Without wind, the journey time does not depend on the departure time, so the change is only due to the wind. With `-o forecast.csv` the command also writes each departure, its journey time, the wind delay and the change to a CSV file. `--no-plot` gives only the summary, and `--width` and `--height` set the size of the plot. The plot uses [plotext](https://github.com/piccolomo/plotext).
+
 To write the profile (distance, position, elevation, gradient, time and speed) to a CSV file, add `-o profile.csv`. To see all the options, run `uv run vind time --help`.
 
 To include the wind, add `--wind`, and optionally the start time of the ride:
