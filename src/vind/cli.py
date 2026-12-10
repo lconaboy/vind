@@ -12,7 +12,7 @@ import numpy as np
 import requests
 
 from vind.matching import MatchingError
-from vind.power import CyclistParameters
+from vind.power import BIKE_PRESETS, cyclist_parameters
 from vind.route import RouteProfile, TravelTime, profile_from_gpx, travel_time
 from vind.route_wind import RouteWind, route_wind
 
@@ -46,6 +46,12 @@ def _write_profile(
             writer.writerow([fmt.format(v) for fmt, v in zip(formats, row, strict=True)])
 
 
+_BIKE_NAMES = {
+    "road": "road bike (Dahmen et al. 2011)",
+    "city": "city bike (Gazelle Classic, Nexus 3 in gear 2)",
+}
+
+
 def _parse_start(text: str | None) -> datetime:
     """Start time from ISO 8601 text. With no time zone: local time."""
     if not text:
@@ -55,13 +61,17 @@ def _parse_start(text: str | None) -> datetime:
 
 
 def _time_command(args: argparse.Namespace) -> int:
-    params = CyclistParameters(
-        mass_cyclist=args.mass,
-        mass_bicycle=args.bike_mass,
-        drag_coefficient=args.cd,
-        frontal_area=args.area,
-        rolling_resistance=args.crr,
-    )
+    changes = {
+        name: value
+        for name, value in (
+            ("mass_bicycle", args.bike_mass),
+            ("drag_coefficient", args.cd),
+            ("frontal_area", args.area),
+            ("rolling_resistance", args.crr),
+        )
+        if value is not None
+    }
+    params = cyclist_parameters(args.mass, args.bike, **changes)
     try:
         profile = profile_from_gpx(args.route, buffer=args.buffer)
     except MatchingError as e:
@@ -94,6 +104,8 @@ def _time_command(args: argparse.Namespace) -> int:
     print(f"Climb:     {profile.elevation_gain:.0f} m")
     print(f"Descent:   {profile.elevation_loss:.0f} m")
     print(f"Power:     {args.power:.0f} W")
+    print(f"Bike:      {_BIKE_NAMES[args.bike]}, {params.mass_bicycle:g} kg, "
+          f"drag area {params.drag_area:.2f} m^2, rolling {params.rolling_resistance:g}")
     if wind is not None:
         local = wind.start.astype(datetime).replace(tzinfo=timezone.utc).astimezone()
         j = int(np.argmin(np.abs((wind.time - wind.start).astype(float))))
@@ -133,10 +145,17 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("route", help="GPX file (track, route or waypoints)")
     t.add_argument("--power", type=float, required=True, help="pedal power [W]")
     t.add_argument("--mass", type=float, required=True, help="cyclist mass [kg]")
-    t.add_argument("--bike-mass", type=float, default=10.6, help="bicycle mass [kg] (default: 10.6)")
-    t.add_argument("--cd", type=float, default=0.7, help="drag coefficient (default: 0.7)")
-    t.add_argument("--area", type=float, default=0.4, help="frontal area [m^2] (default: 0.4)")
-    t.add_argument("--crr", type=float, default=0.004, help="rolling friction factor (default: 0.004)")
+    t.add_argument("--bike", choices=sorted(BIKE_PRESETS), default="road",
+                   help="bicycle type: road (racing road bike, the default) or city "
+                        "(classic Dutch city bike, upright, Nexus 3 hub in gear 2). "
+                        "The options below change single values of the preset")
+    t.add_argument("--bike-mass", type=float, default=None,
+                   help="bicycle mass [kg] (road: 10.6, city: 22)")
+    t.add_argument("--cd", type=float, default=None, help="drag coefficient (road: 0.7, city: 1.0)")
+    t.add_argument("--area", type=float, default=None,
+                   help="frontal area [m^2] (road: 0.4, city: 0.6)")
+    t.add_argument("--crr", type=float, default=None,
+                   help="rolling friction factor (road: 0.004, city: 0.007)")
     t.add_argument("--max-speed", type=float, default=None, help="brake above this speed [km/h]")
     t.add_argument("--buffer", type=float, default=500.0, help="network area around the route [m] (default: 500)")
     t.add_argument("--wind", action="store_true",

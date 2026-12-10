@@ -115,6 +115,38 @@ class CyclistParameters:
         return self.drag_coefficient * self.frontal_area
 
 
+BIKE_PRESETS: dict[str, dict[str, float]] = {
+    "road": {},
+    "city": {
+        # Classic Dutch city bike: Gazelle Classic, Shimano Nexus 3 hub in
+        # gear 2 (direct drive), upright position. Sources and the parts that
+        # are estimates: doc/bike_presets.md.
+        "mass_bicycle": 22.0,
+        "drag_coefficient": 1.0,
+        "frontal_area": 0.6,
+        "rolling_resistance": 0.007,
+        "wheel_inertia": 0.40,
+        "wheel_circumference": 2.25,
+        "chain_efficiency": 0.955,
+    },
+}
+"""Parameters of bicycle types, as changes to the defaults of
+:class:`CyclistParameters`. ``road`` is the road bike of Dahmen et al.
+(2011) (the defaults). ``city`` is a classic Dutch city bike (Gazelle
+Classic, Nexus 3 hub in gear 2); see ``doc/bike_presets.md``."""
+
+
+def cyclist_parameters(mass_cyclist: float, bike: str = "road", **changes: float) -> CyclistParameters:
+    """:class:`CyclistParameters` for a bicycle type of :data:`BIKE_PRESETS`.
+
+    ``changes`` replace single values of the preset, for example
+    ``cyclist_parameters(70, "city", mass_bicycle=20)``.
+    """
+    if bike not in BIKE_PRESETS:
+        raise ValueError(f"unknown bike {bike!r}; known: {', '.join(BIKE_PRESETS)}")
+    return CyclistParameters(mass_cyclist=mass_cyclist, **{**BIKE_PRESETS[bike], **changes})
+
+
 @dataclass(frozen=True)
 class ResistanceForces:
     """Individual terms of the force balance (Eq. 3), in newtons.

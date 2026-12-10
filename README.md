@@ -33,6 +33,14 @@ Time:      0:18:09
 Speed:     15.2 km/h (average)
 ```
 
+The default bicycle is the road bike of the power model (racing position). For a classic Dutch city bike (Gazelle Classic, Nexus 3 hub in gear 2, upright position), add `--bike city`:
+
+```bash
+uv run vind time route.gpx --power 100 --mass 70 --bike city
+```
+
+The options `--bike-mass`, `--cd`, `--area` and `--crr` change single values of the preset. See [doc/bike_presets.md](doc/bike_presets.md) for the values and their sources.
+
 To write the profile (distance, position, elevation, gradient, time and speed) to a CSV file, add `-o profile.csv`. To see all the options, run `uv run vind time --help`.
 
 To include the wind, add `--wind`, and optionally the start time of the ride:

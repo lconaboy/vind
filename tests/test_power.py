@@ -125,3 +125,19 @@ def test_invalid_parameters():
         CyclistParameters(mass_cyclist=0)
     with pytest.raises(ValueError):
         CyclistParameters(mass_cyclist=70, chain_efficiency=1.2)
+
+
+def test_bike_presets():
+    from vind.power import BIKE_PRESETS, cyclist_parameters
+
+    road = cyclist_parameters(70.0)
+    assert road == CyclistParameters(mass_cyclist=70.0)
+    city = cyclist_parameters(70.0, "city")
+    assert city.mass_bicycle == 22.0 and city.chain_efficiency == 0.955
+    assert city.drag_area == pytest.approx(0.6)
+    assert cyclist_parameters(70.0, "city", mass_bicycle=20.0).mass_bicycle == 20.0
+    assert set(BIKE_PRESETS) == {"road", "city"}
+    with pytest.raises(ValueError, match="unknown bike"):
+        cyclist_parameters(70.0, "tandem")
+    # On the flat at 100 W, the city bike is slower.
+    assert steady_state_speed(city, 100.0) < 0.8 * steady_state_speed(road, 100.0)
