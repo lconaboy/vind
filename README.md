@@ -146,6 +146,14 @@ On one-way streets, cycling in the opposite direction is permitted only if the s
 
 The first download for an area can take some minutes, because the public Overpass server is slow. The module keeps the data in `~/.cache/vind/osmnx`. The next download for the same area is fast.
 
+The public Overpass server bans addresses that send too many queries or retry too fast. Thus, all Overpass queries go through `vind.overpass`, which follows the rules of the [Overpass guide on IP bans](https://overpass.ch/guides/overpass-api-ip-banned):
+
+- It sends one query at a time, with a `User-Agent` that names vind, and keeps all results in the cache.
+- It reads the status page before each query, and waits for a free slot.
+- It retries only the answers 429, 502, 503 and 504, after 30 s, 60 s and 120 s (or the `Retry-After` time), and then stops.
+- It does not retry a bad query (400).
+- If the server cannot be reached, or says that the address is banned or blocked (406), it stops at once and sends no more queries for one hour, also in later runs. To try earlier, delete `~/.cache/vind/osmnx/overpass_unavailable.json`.
+
 ### Map matching
 
 The matcher finds the path on the network that agrees best with the points of the route. It is a hidden Markov model, after Newson and Krumm (2009):

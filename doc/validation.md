@@ -124,6 +124,18 @@ the station (`Station.standard_z0`). For regular use, the OSM data should
 come from a source that allows it: a regional extract (for example from
 Geofabrik) read locally, or an own Overpass server.
 
+**Change made (2026-12-10):** the old code retried a refused connection
+three times after 5 to 20 s, which is what a banned client must not do.
+All Overpass queries now go through `vind.overpass`, which follows the
+rules of https://overpass.ch/guides/overpass-api-ip-banned: retries only
+for 429, 502, 503 and 504 (30 s, doubled, 4 attempts, or `Retry-After`);
+no retry for 400; stop at once and wait one hour (also in later runs) if
+the server cannot be reached, the status page says "banned", or the server
+answers 406; one query at a time; a `User-Agent` that names vind; the
+status page is read before each query for a free slot. It replaces the
+request function of osmnx (which retried 429, 502 and 504 forever after
+55 s).
+
 
 ## 2. Street measurements (procedure, not done)
 

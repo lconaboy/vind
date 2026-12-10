@@ -16,14 +16,12 @@ from __future__ import annotations
 
 import math
 import re
-import time
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
 import osmnx as ox
 import pandas as pd
-import requests
 import shapely
 from osmnx._errors import InsufficientResponseError
 from pyproj import CRS
@@ -259,15 +257,15 @@ def _areas(gdf) -> np.ndarray:
     return np.isin(shapely.get_type_id(gdf.geometry.to_numpy()), [3, 6])
 
 
-def download_surface(polygon: BaseGeometry, retries: int = 3) -> UrbanSurface:
+def download_surface(polygon: BaseGeometry) -> UrbanSurface:
     """Download buildings and land cover in a lat/lon polygon from OSM.
 
     Uses the Overpass API through osmnx, with the same cache as
     :func:`vind.network.download_network`. The result is projected to UTM.
     """
     use_default_cache()
-    buildings = _features(polygon, {"building": True}, retries)
-    land = _features(polygon, _land_cover_tags(), retries)
+    buildings = _features(polygon, {"building": True})
+    land = _features(polygon, _land_cover_tags())
 
     # Project both to the same UTM zone. An area with no features (for
     # example the open sea) gives an empty surface.
@@ -310,15 +308,13 @@ def download_surface(polygon: BaseGeometry, retries: int = 3) -> UrbanSurface:
     )
 
 
-def _features(polygon: BaseGeometry, tags: dict, retries: int):
-    """OSM features with the tags, or None if there are none."""
-    for attempt in range(retries + 1):
-        try:
-            return ox.features_from_polygon(polygon, tags=tags)
-        except InsufficientResponseError:
-            return None
-        except requests.ConnectionError:
-            if attempt == retries:
-                raise
-            time.sleep(5 * 2**attempt)
-    raise AssertionError("unreachable")
+def _features(polygon: BaseGeometry, tags: dict):
+    """OSM features with the tags, or None if there are none.
+
+    Retries follow the rules of the public Overpass server
+    (:mod:`vind.overpass`).
+    """
+    try:
+        return ox.features_from_polygon(polygon, tags=tags)
+    except InsufficientResponseError:
+        return None

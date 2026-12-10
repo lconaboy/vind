@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 
 import networkx as nx
 import numpy as np
 import osmnx as ox
-import requests
 from shapely.geometry import LineString, Polygon
 
 from vind.gpx import RoutePoints
+from vind.overpass import prepare_osmnx
 
 # The osmnx "bike" network: every way with a highway tag, less ways that are
 # not usable by bicycle (footways, motorways, steps, private access, ...).
@@ -42,12 +41,16 @@ def _default_cache_folder() -> Path:
 
 
 def use_default_cache() -> None:
-    """Put the osmnx cache in ``~/.cache/vind/osmnx``.
+    """Set up osmnx for vind (:func:`vind.overpass.prepare_osmnx`).
 
-    Does nothing if the caller already set the osmnx cache folder.
+    Puts the osmnx cache in ``~/.cache/vind/osmnx``, unless the caller
+    already set the osmnx cache folder, and installs the polite Overpass
+    client (retries and bans: see :mod:`vind.overpass`).
     """
+    folder = None
     if str(ox.settings.cache_folder) == "./cache":
-        ox.settings.cache_folder = str(_default_cache_folder())
+        folder = str(_default_cache_folder())
+    prepare_osmnx(folder)
 
 
 def tag_values(value: object) -> set[str]:
@@ -117,16 +120,15 @@ def route_polygon(points: RoutePoints, buffer: float = 500.0) -> Polygon:
     return polygon
 
 
-def download_network(
-    points: RoutePoints, buffer: float = 500.0, retries: int = 3
-) -> nx.MultiDiGraph:
+def download_network(points: RoutePoints, buffer: float = 500.0) -> nx.MultiDiGraph:
     """Download the cycling network around a route from OpenStreetMap.
 
     Uses the Overpass API through osmnx. Responses are cached in
     ``~/.cache/vind/osmnx`` (or ``$XDG_CACHE_HOME``) unless the osmnx cache
-    folder was set by the caller. The download is tried again ``retries``
-    times if the connection fails. Returns a projected graph; see
-    :func:`prepare_graph`.
+    folder was set by the caller. Retries follow the rules of the public
+    Overpass server (:mod:`vind.overpass`); if the server cannot be reached,
+    :class:`vind.overpass.OverpassUnavailableError` is raised at once.
+    Returns a projected graph; see :func:`prepare_graph`.
     """
     use_default_cache()
     for tag in _EXTRA_WAY_TAGS:
@@ -134,16 +136,9 @@ def download_network(
             ox.settings.useful_tags_way = [*ox.settings.useful_tags_way, tag]
 
     polygon = route_polygon(points, buffer)
-    for attempt in range(retries + 1):
-        try:
-            G = ox.graph_from_polygon(
-                polygon, custom_filter=BIKE_FILTERS, simplify=False, retain_all=True
-            )
-            break
-        except requests.ConnectionError:
-            if attempt == retries:
-                raise
-            time.sleep(5 * 2**attempt)
+    G = ox.graph_from_polygon(
+        polygon, custom_filter=BIKE_FILTERS, simplify=False, retain_all=True
+    )
     # Keep bridges and tunnels as separate edges, so that their elevation can
     # be treated apart from the terrain on either side.
     G = ox.simplify_graph(G, edge_attrs_differ=["bridge", "tunnel"])
