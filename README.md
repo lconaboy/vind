@@ -41,7 +41,7 @@ uv run vind time route.gpx --power 100 --mass 70 --bike city
 
 The options `--bike-mass`, `--cd`, `--area` and `--crr` change single values of the preset. See [doc/bike_presets.md](doc/bike_presets.md) for the values and their sources.
 
-To see how the wind changes the journey time over the next hours, use `vind forecast`. It calculates the journey time for departures every 15 minutes (`--step`) for the next 24 hours (`--hours`), and plots in the terminal the change of the journey time against leaving now (or at `--start`):
+To see how the wind changes the journey time over the next hours, use `vind forecast`. It calculates the journey time for departures every 5 minutes (`--step`) for the next 2 hours (`--hours`), and plots in the terminal the change of the journey time against leaving now (or at `--start`), in red where the journey is longer and in green where it is shorter:
 
 ```bash
 uv run vind forecast route.gpx --power 100 --mass 70 --bike city
@@ -49,21 +49,21 @@ uv run vind forecast route.gpx --power 100 --mass 70 --bike city
 
 ```
 No wind:   0:17:17
-Now:       Thu 17:38 UTC  0:18:39 (wind +0:01:23)
-Fastest:   Thu 17:38 UTC  0:18:39 (wind +0:01:23, +0:00:00 against now)
-Slowest:   Fri 17:38 UTC  0:21:34 (wind +0:04:18, +0:02:55 against now)
+Now:       Thu 18:15 UTC  0:18:54 (wind +0:01:37)
+Fastest:   Thu 18:15 UTC  0:18:54 (wind +0:01:37, +0:00:00 against now)
+Slowest:   Thu 20:15 UTC  0:20:14 (wind +0:02:57, +0:01:20 against now)
 
-    Change of journey time due to the wind, against leaving now [min]   
-  ┌────────────────────────────────────────────────────────────────────┐
-+3┤                                                                  ⢀⠄│
-  │                                                          ⢀⡠⠤⠤⠤⠤⠤⠔⠃ │
-+2┤             ⢀⣀⣀⣀⣀⣀       ⢀⡠⠤⡄       ⢀⣀⡠⠔⠒⠉⠉⠒⢄⡀      ⢀⠤⠤⠤⠔⠁         │
-  │      ⡠⠒⠒⠒⠒⠉⠉⠁     ⠉⠉⠉⠒⠒⠒⠒⠁  ⠈⠑⢄⣀⠔⠊⠉⠉⠁        ⠈⠢⠤⠤⡠⠤⠊⠁              │
-+1┤     ⡜                                                              │
-  │  ⢀⡠⠊                                                               │
-+0┼⠐⠉⠁─────────────────────────────────────────────────────────────────┤
-  └───────┬──────────┬──────────┬──────────┬──────────┬──────────┬─────┘
-        20:00      00:00      04:00      08:00      12:00      16:00    
+          Journey time change due to wind, vs leaving now [min]         
+    ┌──────────────────────────────────────────────────────────────────┐
++1.5┤                                                                  │
+    │                                                 ⣀⣀⡠⠤⠤⠤⠒⠒⠒⠒⠒⠒⠊⠉⠉⠉⠁│
+  +1┤                                         ⢀⣀⠤⠤⠒⠒⠉⠉                 │
+    │                                   ⣀⡠⠤⠒⠊⠉⠁                        │
++0.5┤                            ⣀⣀⠤⠔⠒⠊⠉                               │
+    │                  ⣀⣀⣀⡠⠤⠤⠒⠒⠉⠉                                      │
+  +0┤⠐⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠉⠉⠉⠉                                                │
+    └────────┬───────────────┬────────────────┬───────────────┬────────┘
+           18:30           19:00            19:30           20:00       
                              departure (UTC)
 ```
 

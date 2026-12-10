@@ -262,10 +262,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_rider_arguments(f)
     f.add_argument("--start", default=None,
                    help="first departure, ISO 8601 (local time if no time zone; default: now)")
-    f.add_argument("--hours", type=float, default=24.0,
-                   help="departures from the first one to this many hours later (default: 24)")
-    f.add_argument("--step", type=float, default=15.0,
-                   help="minutes between departures (default: 15)")
+    f.add_argument("--hours", type=float, default=2.0,
+                   help="departures from the first one to this many hours later (default: 2)")
+    f.add_argument("--step", type=float, default=5.0,
+                   help="minutes between departures (default: 5)")
     f.add_argument("--width", type=int, default=None, help="plot width [columns] (default: terminal)")
     f.add_argument("--height", type=int, default=None, help="plot height [rows] (default: terminal)")
     f.add_argument("--no-plot", action="store_true", help="do not draw the plot")

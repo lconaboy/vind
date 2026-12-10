@@ -107,6 +107,51 @@ def wind_duration(hours: float, ride_seconds: float) -> float:
     return hours * 3600.0 + max(2.0 * ride_seconds, 3600.0)
 
 
+_COLORS = {1: "red", -1: "green"}
+"""Colors of the plot: longer journeys (positive change) red, shorter green."""
+
+
+def signed_runs(x: np.ndarray, y: np.ndarray) -> list[tuple[list[float], list[float], int]]:
+    """Split a curve into runs of the same sign, for coloring.
+
+    Where the curve crosses zero, the crossing point is added to the two
+    runs, so that they join. Returns (x, y, sign) for each run, with sign +1
+    (positive) or -1 (negative). A flat part at zero takes the sign of the
+    run before it (or after it, at the start); a curve that is zero
+    everywhere is one positive run.
+    """
+    x = [float(v) for v in x]
+    y = [float(v) for v in y]
+    if len(x) == 1:
+        return [(x, y, -1 if y[0] < 0 else 1)]
+    # Points with the zero crossings added.
+    px, py = [x[0]], [y[0]]
+    for i in range(1, len(x)):
+        if py[-1] * y[i] < 0:
+            xc = px[-1] + (x[i] - px[-1]) * py[-1] / (py[-1] - y[i])
+            px.append(xc)
+            py.append(0.0)
+        px.append(x[i])
+        py.append(y[i])
+    # Sign of each segment from its middle; zero segments take a neighbour's sign.
+    signs = [int(np.sign(py[i] + py[i + 1])) for i in range(len(px) - 1)]
+    known = [s for s in signs if s != 0]
+    fill = known[0] if known else 1
+    for i, sg in enumerate(signs):
+        if sg == 0:
+            signs[i] = fill
+        else:
+            fill = sg
+    runs: list[tuple[list[float], list[float], int]] = []
+    for i, sg in enumerate(signs):
+        if runs and runs[-1][2] == sg:
+            runs[-1][0].append(px[i + 1])
+            runs[-1][1].append(py[i + 1])
+        else:
+            runs.append(([px[i], px[i + 1]], [py[i], py[i + 1]], sg))
+    return runs
+
+
 def _local(t: np.datetime64, tz) -> datetime:
     return t.astype(datetime).replace(tzinfo=timezone.utc).astimezone(tz)
 
@@ -140,7 +185,9 @@ def plot_text(
 ) -> str:
     """Terminal plot (text) of the change of journey time against departure time.
 
-    The y axis is the change compared with the first departure, in minutes.
+    The y axis is the change compared with the first departure, in minutes:
+    red where the journey is longer (positive), green where it is shorter
+    (negative). There is no line at zero.
     The x axis is the departure time in the local time zone (``tz``; default:
     the time zone of the computer).
     """
@@ -153,11 +200,10 @@ def plot_text(
     fig = plotext.figure
     fig.clear()
     fig.plot_size(width, height)
-    if len(hours) > 1:
-        fig.draw(fig.signal(list(hours), list(change), marker="braille").lines())
-    else:
-        fig.draw(fig.signal(list(hours), list(change), marker="o"))
-    fig.line(0)
+    for xs, ys, sign in signed_runs(hours, change):
+        marker = plotext.marker("braille" if len(xs) > 1 else "o", pixel=_COLORS[sign])
+        signal = fig.signal(list(xs), list(ys), marker=marker)
+        fig.draw(signal.lines() if len(xs) > 1 else signal)
 
     span = float(hours[-1]) if len(hours) > 1 else 1.0
     step = _tick_hours(span, max(2, width // 12))
@@ -175,6 +221,6 @@ def plot_text(
     yt = list(np.arange(math.floor(lo / ystep) * ystep, hi + ystep / 2, ystep))
     fig.ruler("y").ticks(yt, [f"{v:+g}" for v in yt])
 
-    fig.title("Change of journey time due to the wind, against leaving now [min]")
+    fig.title("Journey time change due to wind, vs leaving now [min]")
     fig.label(f"departure ({first:%Z})", "x")
     return fig.build().string(colorless=colorless)

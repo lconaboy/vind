@@ -57,7 +57,7 @@ def test_plot_text():
     fc = dp.departure_forecast(p, RIDER, 100.0, rising_headwind(p),
                                dp.departure_times(T0, 4.0, 30.0))
     text = dp.plot_text(fc, width=70, height=14, tz=timezone.utc)
-    assert "Change of journey time due to the wind" in text
+    assert "Journey time change due to wind" in text
     assert "08:00" in text and "12:00" in text
     assert "\x1b[" not in text  # colorless
     lines = text.splitlines()
@@ -90,7 +90,7 @@ def test_cli_forecast(monkeypatch, tmp_path, capsys):
     assert start == T0 and duration >= 4 * 3600
     text = capsys.readouterr().out
     assert "Now:" in text and "Fastest:" in text and "Slowest:" in text
-    assert "Change of journey time due to the wind" in text
+    assert "Journey time change due to wind" in text
     rows = list(csv.DictReader(out.open()))
     assert len(rows) == 5
     assert rows[0]["departure_utc"] == "2026-12-10T08:00:00Z"
@@ -105,10 +105,52 @@ def test_cli_forecast_no_plot(monkeypatch, capsys):
                         lambda lat, lon, distance, start, duration: wind_for(p, [3] * 20, [90] * 20))
     assert cli.main(["forecast", "r.gpx", "--power", "100", "--mass", "70", "--hours", "1",
                      "--start", "2026-12-10T08:00+00:00", "--no-plot"]) == 0
-    assert "Change of journey time" not in capsys.readouterr().out
+    assert "Journey time change" not in capsys.readouterr().out
 
 
 def test_cli_forecast_bad_step(monkeypatch, capsys):
     monkeypatch.setattr(cli, "profile_from_gpx", lambda path, buffer: profile(n=41))
     assert cli.main(["forecast", "r.gpx", "--power", "100", "--mass", "70", "--step", "0"]) == 1
     assert "error" in capsys.readouterr().err
+
+
+def test_signed_runs_split_at_zero():
+    runs = dp.signed_runs(np.array([0.0, 1.0, 2.0, 3.0]), np.array([0.0, 1.0, -1.0, -2.0]))
+    assert runs == [([0.0, 1.0, 1.5], [0.0, 1.0, 0.0], 1),
+                    ([1.5, 2.0, 3.0], [0.0, -1.0, -2.0], -1)]
+    # Starting with a negative change; a flat zero takes the neighbour's sign.
+    runs = dp.signed_runs(np.array([0.0, 1.0, 2.0]), np.array([0.0, 0.0, -1.0]))
+    assert [r[2] for r in runs] == [-1]
+    assert dp.signed_runs(np.array([0.0]), np.array([-0.5])) == [([0.0], [-0.5], -1)]
+    assert dp.signed_runs(np.array([0.0, 1.0]), np.array([0.0, 0.0]))[0][2] == 1
+
+
+def forecast_with_both_signs():
+    t = np.datetime64("2026-12-10T08:00") + np.arange(9) * np.timedelta64(900, "s")
+    change = np.array([0, 30, 60, 20, -30, -60, -20, 10, 40.0])
+    return dp.DepartureForecast(departure=t, time=1000 + change, time_without_wind=900.0,
+                                covered=np.ones(9, dtype=bool))
+
+
+def test_plot_colors_red_positive_green_negative():
+    import re
+
+    text = dp.plot_text(forecast_with_both_signs(), width=60, height=12, tz=timezone.utc,
+                        colorless=False)
+    colors = set(re.findall(r"\x1b\[38;5;(\d+)m(?:\x1b\[[0-9;]*m)*[\u2801-\u28ff]", text))
+    assert colors == {"1", "2"}  # ANSI red and green
+
+
+def test_plot_has_no_zero_line():
+    text = dp.plot_text(forecast_with_both_signs(), width=60, height=12, tz=timezone.utc)
+    rows = text.splitlines()
+    top = next(i for i, r in enumerate(rows) if "┌" in r)
+    bottom = next(i for i, r in enumerate(rows) if "└" in r)
+    for row in rows[top + 1:bottom]:
+        inside = row[row.index(row.lstrip()[0]) + 1:].rstrip()  # after the tick label
+        assert "─" not in inside[1:-1]
+
+
+def test_forecast_defaults_two_hours():
+    args = cli.build_parser().parse_args(["forecast", "r.gpx", "--power", "100", "--mass", "70"])
+    assert args.hours == 2.0 and args.step == 5.0
