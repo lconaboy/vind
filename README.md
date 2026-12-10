@@ -1,6 +1,21 @@
-# vind
+# `vind`
 
 vind calculates the wind speed along a cycling route. It also calculates the delay that the wind causes for the cyclist.
+
+## TODO
+
+Plenty of improvements still to be made:
+
+- using DHM data for the elevation, as the coarseness of the current
+  Open-Meteo model causes problems along the route (e.g. crawl.gpx
+  should not include 55 m of elevation!)
+
+- refining the model of wind along a route (e.g. between buildings),
+  using some facsimile of CFD simulations
+
+- more efficient loading/caching of data
+
+- compare wind forecast with actual data
 
 ## Components
 
@@ -39,32 +54,14 @@ The default bicycle is the road bike of the power model (racing position). For a
 uv run vind time route.gpx --power 100 --mass 70 --bike city
 ```
 
+![forecast](doc/img/forecast_crawl_2026-12-10.png)
+
 The options `--bike-mass`, `--cd`, `--area` and `--crr` change single values of the preset. See [doc/bike_presets.md](doc/bike_presets.md) for the values and their sources.
 
 To see how the wind changes the journey time over the next hours, use `vind forecast`. It calculates the journey time for departures every 5 minutes (`--step`) for the next 2 hours (`--hours`), and plots in the terminal the change of the journey time against leaving now (or at `--start`), in red where the journey is longer and in green where it is shorter:
 
 ```bash
 uv run vind forecast route.gpx --power 100 --mass 70 --bike city
-```
-
-```
-No wind:   0:17:17
-Now:       Thu 18:15 UTC  0:18:54 (wind +0:01:37)
-Fastest:   Thu 18:15 UTC  0:18:54 (wind +0:01:37, +0:00:00 against now)
-Slowest:   Thu 20:15 UTC  0:20:14 (wind +0:02:57, +0:01:20 against now)
-
-          Journey time change due to wind, vs leaving now [min]         
-    ┌──────────────────────────────────────────────────────────────────┐
-+1.5┤                                                                  │
-    │                                                 ⣀⣀⡠⠤⠤⠤⠒⠒⠒⠒⠒⠒⠊⠉⠉⠉⠁│
-  +1┤                                         ⢀⣀⠤⠤⠒⠒⠉⠉                 │
-    │                                   ⣀⡠⠤⠒⠊⠉⠁                        │
-+0.5┤                            ⣀⣀⠤⠔⠒⠊⠉                               │
-    │                  ⣀⣀⣀⡠⠤⠤⠒⠒⠉⠉                                      │
-  +0┤⠐⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠉⠉⠉⠉                                                │
-    └────────┬───────────────┬────────────────┬───────────────┬────────┘
-           18:30           19:00            19:30           20:00       
-                             departure (UTC)
 ```
 
 Without wind, the journey time does not depend on the departure time, so the change is only due to the wind. With `-o forecast.csv` the command also writes each departure, its journey time, the wind delay and the change to a CSV file. `--no-plot` gives only the summary, and `--width` and `--height` set the size of the plot. The plot uses [plotext](https://github.com/piccolomo/plotext).
