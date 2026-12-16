@@ -1,0 +1,19 @@
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-python@v4
+      - uses: astral-sh/setup-uv@v1
+        with:
+          version: "latest"
+      - name: install-project
+        run: uv sync --locked --all-extras --dev
+      - name: run-tests
+        run: uv run pytest -v
